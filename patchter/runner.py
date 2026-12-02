@@ -64,6 +64,7 @@ def run_review(
     dry_run: bool = False,
     post_comment: bool = True,
     inject_failure: str | None = None,
+    echo_trace: bool = True,
 ) -> RunReport:
     """Execute one full review run and return its structured report."""
     injector = FaultInjector(inject_failure)
@@ -81,7 +82,7 @@ def run_review(
     )
     client: Any = None
 
-    with TraceLogger(out_dir / "trace.jsonl") as tracer:
+    with TraceLogger(out_dir / "trace.jsonl", echo=echo_trace) as tracer:
         tracer.run_start(run_id, goal, "", None)
         try:
             repo, number = parse_pr_ref(pr_ref)
