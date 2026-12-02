@@ -81,6 +81,7 @@ class LLMClient:
         providers: Sequence[ProviderSpec],
         max_retries: int = 3,
         backoff_base: float = 1.5,
+        timeout_seconds: float = 120.0,
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[], float] = random.random,
         mock_responses: list[str] | None = None,
@@ -90,6 +91,7 @@ class LLMClient:
         self.providers = list(providers)
         self.max_retries = max(1, max_retries)
         self.backoff_base = backoff_base
+        self.timeout_seconds = timeout_seconds
         self._sleep = sleep
         self._jitter = jitter
         self._mock_queue: deque[str] = deque(mock_responses or [])
@@ -107,6 +109,7 @@ class LLMClient:
             providers,
             max_retries=settings.llm_max_retries,
             backoff_base=settings.llm_backoff_base_seconds,
+            timeout_seconds=settings.llm_timeout_seconds,
         )
 
     # ---------- main entrypoint ----------
@@ -122,7 +125,7 @@ class LLMClient:
     ) -> LLMResponse:
         """Return the first successful completion across the provider chain."""
         attempts_total = 0
-        last_error: LLMError | None = None
+        provider_errors: list[str] = []
         for provider in self.providers:
             for attempt in range(1, self.max_retries + 1):
                 attempts_total += 1
@@ -137,13 +140,15 @@ class LLMClient:
                         max_tokens=max_tokens,
                     )
                 except LLMError as exc:
-                    last_error = exc
                     if not exc.retryable or attempt == self.max_retries:
+                        # Keep EVERY provider's final reason. "Last error only"
+                        # hid a live 410 EOL behind a fallback 404 in Phase 3.
+                        provider_errors.append(f"{provider.name}: {exc}")
                         break  # this provider is done; try the next one
                     self._sleep(self._backoff(attempt))
-        detail = f"; last error: {last_error}" if last_error else ""
+        detail = " | ".join(provider_errors) or "no attempts made"
         raise LLMError(
-            f"all providers failed after {attempts_total} attempt(s){detail}",
+            f"all providers failed after {attempts_total} attempt(s): {detail}",
             retryable=False,
         )
 
@@ -213,7 +218,11 @@ class LLMClient:
     ):
         client = self._sdk_clients.get(provider.name)
         if client is None:
-            client = OpenAI(api_key=provider.api_key or "not-needed", base_url=provider.base_url)
+            client = OpenAI(
+            api_key=provider.api_key or "not-needed",
+            base_url=provider.base_url,
+            timeout=self.timeout_seconds,  # SDK default is 600s: a cold model would stall the run
+        )
             self._sdk_clients[provider.name] = client
         kwargs: dict[str, object] = {
             "model": provider.model,

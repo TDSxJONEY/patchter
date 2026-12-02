@@ -119,8 +119,11 @@ def test_all_providers_failing_raises_actionable_error():
     client._call = fake
     with pytest.raises(LLMError) as exc:
         client.complete([{"role": "user", "content": "x"}])
-    assert "all providers failed" in str(exc.value)
-    assert "4 attempt" in str(exc.value)  # 2 providers x 2 retries
+    message = str(exc.value)
+    assert "all providers failed" in message
+    assert "4 attempt" in message  # 2 providers x 2 retries
+    # every provider's reason must survive (a live 410 was once hidden here)
+    assert "p1: down" in message and "p2: down" in message
 
 
 def test_empty_chain_is_rejected():

@@ -32,8 +32,12 @@ PROVIDER_TABLE: dict[str, dict[str, str]] = {
 }
 
 DEFAULT_MODELS: dict[str, str] = {
-    "nvidia": "meta/llama-3.1-8b-instruct",
-    "openrouter": "deepseek/deepseek-chat-v3-0324:free",
+    # Verified live (Phase 3) to return real content on both providers.
+    # NOTE: "reasoning" models (nemotron-*-reasoning, step-5, mistral-large)
+    # burn max_tokens on reasoning_content and return content=None - unusable
+    # for JSON planning until that changes.
+    "nvidia": "nvidia/nemotron-3-ultra-550b-a55b",
+    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "mock": "mock-model",
 }
 
@@ -95,6 +99,7 @@ class Settings:
     github_token: str
     llm_max_retries: int
     llm_backoff_base_seconds: float
+    llm_timeout_seconds: float
     max_steps: int
     max_llm_calls: int
     max_diff_lines_per_file: int
@@ -150,6 +155,7 @@ class Settings:
             github_token=(env.get("GITHUB_TOKEN") or "").strip(),
             llm_max_retries=_as_int(env, "LLM_MAX_RETRIES", 3),
             llm_backoff_base_seconds=_as_float(env, "LLM_BACKOFF_BASE_SECONDS", 1.5),
+            llm_timeout_seconds=_as_float(env, "LLM_TIMEOUT_SECONDS", 120),
             max_steps=_as_int(env, "AGENT_MAX_STEPS", 12),
             max_llm_calls=_as_int(env, "AGENT_MAX_LLM_CALLS", 20),
             max_diff_lines_per_file=_as_int(env, "AGENT_MAX_DIFF_LINES_PER_FILE", 300),
