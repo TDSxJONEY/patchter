@@ -30,6 +30,10 @@ Repository = "https://github.com/TDSxJONEY/patchter"
 [tool.setuptools]
 packages = ["patchter"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
 [tool.ruff]
 line-length = 100
 target-version = "py39"
