@@ -42,7 +42,7 @@ class CodeExecTool(Tool):
         try:
             self.require(inputs, "files")
             output = self._analyze(inputs)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             return self._fail(str(exc))
         return self._ok(output)
 
@@ -51,7 +51,7 @@ class CodeExecTool(Tool):
     def _analyze(self, inputs: dict[str, Any]) -> dict[str, Any]:
         files = inputs["files"]
         if not isinstance(files, list):
-            raise ValueError("'files' must be a list of {path, content} objects")
+            raise TypeError("'files' must be a list of {path, content} objects")
         analyzers = inputs.get("analyzers") or ["builtin"]
         unknown = [name for name in analyzers if name != "builtin" and name not in ANALYZERS]
         if unknown:
@@ -262,7 +262,8 @@ class CodeExecTool(Tool):
                     continue
                 try:
                     proc = subprocess.run(  # allowlisted argv only; never a shell
-                        argv,
+                        check=False,  # linter exit codes are data, not failures
+                        argv=argv,
                         cwd=workdir,
                         capture_output=True,
                         text=True,

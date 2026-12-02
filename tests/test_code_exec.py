@@ -87,6 +87,12 @@ def test_unknown_analyzer_is_rejected():
     assert "unknown analyzers" in result.error
 
 
+def test_non_list_files_input_returns_ok_false():
+    result = TOOL.run(action="analyze_files", files="definitely-not-a-list")
+    assert not result.ok
+    assert "must be a list" in result.error
+
+
 def test_missing_analyzer_degrades_to_note_not_failure(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda _: None)
     result = analyze("x = eval('1')\n", analyzers=["builtin", "flake8", "bandit"])
