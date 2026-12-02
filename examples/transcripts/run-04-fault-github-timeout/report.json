@@ -1,0 +1,360 @@
+{
+  "run_id": "2634fce6",
+  "repo": "TDSxJONEY/pr-playground",
+  "pr_number": 1,
+  "goal": "Review this pull request for correctness, security, and maintainability issues and suggest actionable fixes.",
+  "status": "success",
+  "plan": {
+    "goal": "Review this pull request for correctness, security, and maintainability issues and suggest actionable fixes.",
+    "rationale": "First gather PR metadata and changed files, then fetch full file contents for thorough static analysis covering correctness, security, and maintainability.",
+    "steps": [
+      {
+        "description": "Fetch PR metadata to understand context, base/head branches, and description",
+        "tool": "github",
+        "inputs": {
+          "action": "get_pr",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "PR object with title, body, base/head refs, and merge state",
+        "max_attempts": 2
+      },
+      {
+        "description": "List all files changed in this PR to know what needs review",
+        "tool": "github",
+        "inputs": {
+          "action": "get_files",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "Array of file objects with filename, status, additions, deletions, and patch",
+        "max_attempts": 2
+      },
+      {
+        "description": "Retrieve full contents of each changed file for complete analysis (not just diffs)",
+        "tool": "github",
+        "inputs": {
+          "action": "get_contents",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "Map of filename to full file content for every modified file",
+        "max_attempts": 2
+      },
+      {
+        "description": "Run static analysis on all changed files for correctness, security (bandit), style (flake8), and complexity (radon)",
+        "tool": "code_exec",
+        "inputs": {
+          "action": "analyze_files"
+        },
+        "expected": "Analysis report with AST findings, lint violations, security issues, and complexity metrics per file",
+        "max_attempts": 2
+      }
+    ]
+  },
+  "steps": [
+    {
+      "description": "Fetch PR metadata to understand context, base/head branches, and description",
+      "tool": "github",
+      "inputs": {
+        "action": "get_pr",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 2,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "title": "demo: add intentionally flawed sample code for patchter review",
+          "body": "Exercises the agent's detection paths (eval, bare except, mutable default, swallowed exception, TODOs) and the denylist; README documents the intended review flow so the demo is reproducible.",
+          "state": "open",
+          "head_sha": "6d78a67ec2ca001758040f318804c2207338a1fa",
+          "head_ref": "patchter-demo/buggy-pr",
+          "base_ref": "main",
+          "author": "TDSxJONEY",
+          "draft": false,
+          "url": "https://github.com/TDSxJONEY/pr-playground/pull/1"
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "List all files changed in this PR to know what needs review",
+      "tool": "github",
+      "inputs": {
+        "action": "get_files",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "file_count": 3,
+          "reviewable_count": 3,
+          "files": [
+            {
+              "filename": "README.md",
+              "status": "added",
+              "additions": 29,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,29 @@\n+# pr-playground\n+\n+Demo target repository for **Patchter** (https://github.com/TDSxJONEY/patchter),\n+the autonomous PR-review agent.\n+\n+## What this repo is for\n+\n+Patchter is verified against real pull requests opened here. The branch\n+`patchter-demo/buggy-pr` contains deliberately flawed sample code (`app/calc.py`,\n+`app/report.py`) exercising the agent's detection paths:\n+\n+- `eval()` on dynamic input (security)\n+- bare `except:` (maintainability)\n+- mutable default argument (correctness)\n+- silently swallowed exception (maintainability)\n+- TODO/FIXME markers (maintainability)\n+- lockfile/asset files (denylist handling)\n+\n+## Normal flow\n+\n+1. Push a branch and open a pull request against `main`.\n+2. Patchter reviews it: plan -> fetch PR -> fetch contents -> static analysis -> synthesis.\n+3. The review lands as a single sticky comment on the PR; `report.json` /\n+   `report.md` / `trace.jsonl` are attached as Actions artifacts.\n+\n+## Local-only notes\n+\n+Never put API keys in this repository. Keys live in the engine repository's\n+local gitignored `.env` and in repository secrets for Actions runs.\n\\ No newline at end of file"
+            },
+            {
+              "filename": "app/calc.py",
+              "status": "added",
+              "additions": 35,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,35 @@\n+\"\"\"Tiny calculator used by the playground demo.\n+\n+This file intentionally contains the kinds of issues Patchter should catch:\n+eval on dynamic input, a bare except, a mutable default argument, a silently\n+swallowed exception, and a TODO marker.\n+\"\"\"\n+\n+\n+def compute(expression, history=[]):\n+    \"\"\"Evaluate a simple arithmetic expression.\n+\n+    TODO(security): replace the eval with a real parser before release.\n+    \"\"\"\n+    try:\n+        result = eval(expression)\n+        history.append(result)\n+        return result\n+    except:\n+        pass  # errors are reported by the caller\n+\n+\n+def divide(a, b):\n+    try:\n+        return a / b\n+    except ZeroDivisionError:\n+        return None\n+\n+\n+def average(numbers):\n+    if not numbers:\n+        raise ValueError(\"cannot average an empty list\")\n+    total = 0\n+    for number in numbers:\n+        total += number\n+    return total / len(numbers)\n\\ No newline at end of file"
+            },
+            {
+              "filename": "app/report.py",
+              "status": "added",
+              "additions": 25,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,25 @@\n+\"\"\"Report formatting helpers for the playground demo.\"\"\"\n+\n+\n+def format_line(label, value, width=80):\n+    padded = label.ljust(width - len(str(value)) - 3, \".\")\n+    return f\"{padded} {value}\"\n+\n+\n+def table(rows):\n+    lines = []\n+    for row in rows:\n+        lines.append(format_line(row[0], row[1]))\n+    return \"\\n\".join(lines)\n+\n+\n+def summarize(numbers):\n+    # TODO: support percentiles once the stats module lands\n+    if not numbers:\n+        return {\"count\": 0}\n+    return {\n+        \"count\": len(numbers),\n+        \"min\": min(numbers),\n+        \"max\": max(numbers),\n+        \"mean\": sum(numbers) / len(numbers),\n+    }\n\\ No newline at end of file"
+            }
+          ],
+          "skipped_files": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "Retrieve full contents of each changed file for complete analysis (not just diffs)",
+      "tool": "github",
+      "inputs": {
+        "action": "get_contents",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "head_sha": "6d78a67ec2ca001758040f318804c2207338a1fa",
+          "contents": [
+            {
+              "filename": "README.md",
+              "content": "# pr-playground\n\nDemo target repository for **Patchter** (https://github.com/TDSxJONEY/patchter),\nthe autonomous PR-review agent.\n\n## What this repo is for\n\nPatchter is verified against real pull requests opened here. The branch\n`patchter-demo/buggy-pr` contains deliberately flawed sample code (`app/calc.py`,\n`app/report.py`) exercising the agent's detection paths:\n\n- `eval()` on dynamic input (security)\n- bare `except:` (maintainability)\n- mutable default argument (correctness)\n- silently swallowed exception (maintainability)\n- TODO/FIXME markers (maintainability)\n- lockfile/asset files (denylist handling)\n\n## Normal flow\n\n1. Push a branch and open a pull request against `main`.\n2. Patchter reviews it: plan -> fetch PR -> fetch contents -> static analysis -> synthesis.\n3. The review lands as a single sticky comment on the PR; `report.json` /\n   `report.md` / `trace.jsonl` are attached as Actions artifacts.\n\n## Local-only notes\n\nNever put API keys in this repository. Keys live in the engine repository's\nlocal gitignored `.env` and in repository secrets for Actions runs."
+            },
+            {
+              "filename": "app/calc.py",
+              "content": "\"\"\"Tiny calculator used by the playground demo.\n\nThis file intentionally contains the kinds of issues Patchter should catch:\neval on dynamic input, a bare except, a mutable default argument, a silently\nswallowed exception, and a TODO marker.\n\"\"\"\n\n\ndef compute(expression, history=[]):\n    \"\"\"Evaluate a simple arithmetic expression.\n\n    TODO(security): replace the eval with a real parser before release.\n    \"\"\"\n    try:\n        result = eval(expression)\n        history.append(result)\n        return result\n    except:\n        pass  # errors are reported by the caller\n\n\ndef divide(a, b):\n    try:\n        return a / b\n    except ZeroDivisionError:\n        return None\n\n\ndef average(numbers):\n    if not numbers:\n        raise ValueError(\"cannot average an empty list\")\n    total = 0\n    for number in numbers:\n        total += number\n    return total / len(numbers)"
+            },
+            {
+              "filename": "app/report.py",
+              "content": "\"\"\"Report formatting helpers for the playground demo.\"\"\"\n\n\ndef format_line(label, value, width=80):\n    padded = label.ljust(width - len(str(value)) - 3, \".\")\n    return f\"{padded} {value}\"\n\n\ndef table(rows):\n    lines = []\n    for row in rows:\n        lines.append(format_line(row[0], row[1]))\n    return \"\\n\".join(lines)\n\n\ndef summarize(numbers):\n    # TODO: support percentiles once the stats module lands\n    if not numbers:\n        return {\"count\": 0}\n    return {\n        \"count\": len(numbers),\n        \"min\": min(numbers),\n        \"max\": max(numbers),\n        \"mean\": sum(numbers) / len(numbers),\n    }"
+            }
+          ],
+          "skipped": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "Run static analysis on all changed files for correctness, security (bandit), style (flake8), and complexity (radon)",
+      "tool": "code_exec",
+      "inputs": {
+        "action": "analyze_files"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "code_exec",
+        "ok": true,
+        "output": {
+          "files_analyzed": 3,
+          "analyzers_run": [
+            "builtin"
+          ],
+          "findings": [
+            {
+              "file": "README.md",
+              "line": 16,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "1 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [16]"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 9,
+              "severity": "low",
+              "category": "correctness",
+              "message": "mutable default argument in compute()",
+              "suggested_fix": "Default to None and create the value inside the function.",
+              "evidence": "def compute(...=<mutable>)"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 18,
+              "severity": "medium",
+              "category": "maintainability",
+              "message": "bare 'except:' catches everything incl. KeyboardInterrupt",
+              "suggested_fix": "Catch a specific exception (e.g. except ValueError).",
+              "evidence": "except: without exception type"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 15,
+              "severity": "high",
+              "category": "security",
+              "message": "use of eval() on dynamically built strings",
+              "suggested_fix": "Avoid eval/exec; use ast.literal_eval for data parsing or an explicit dispatch table.",
+              "evidence": "eval(...) at line 15"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 5,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "2 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [5, 12]"
+            },
+            {
+              "file": "app/report.py",
+              "line": 17,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "1 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [17]"
+            }
+          ],
+          "notes": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    }
+  ],
+  "findings": [
+    {
+      "file": "app/calc.py",
+      "line": 13,
+      "severity": "medium",
+      "category": "correctness",
+      "message": "compute() silently swallows all exceptions and returns None, masking failures",
+      "suggested_fix": "Either re-raise a specific exception or return a sentinel/error object; at minimum log the error.",
+      "evidence": "try:\n        result = eval(expression)\n        history.append(result)\n        return result\n    except:\n        pass  # errors are reported by the caller\n"
+    },
+    {
+      "file": "app/report.py",
+      "line": 4,
+      "severity": "low",
+      "category": "correctness",
+      "message": "format_line() padding width can become negative when value is long, causing misaligned output",
+      "suggested_fix": "Clamp the padding width to a minimum of 0 or handle overflow explicitly.",
+      "evidence": "padded = label.ljust(width - len(str(value)) - 3, \".\")"
+    },
+    {
+      "file": "app/report.py",
+      "line": 10,
+      "severity": "low",
+      "category": "correctness",
+      "message": "table() assumes every row has at least two elements; will raise IndexError on malformed input",
+      "suggested_fix": "Validate row length before accessing row[0] and row[1], or use a safer iteration pattern.",
+      "evidence": "for row in rows:\n        lines.append(format_line(row[0], row[1]))"
+    },
+    {
+      "file": "app/calc.py",
+      "line": null,
+      "severity": "medium",
+      "category": "maintainability",
+      "message": "New modules calc.py and report.py have no accompanying tests",
+      "suggested_fix": "Add unit tests covering normal and error paths for each public function.",
+      "evidence": "PR adds app/calc.py and app/report.py with no test files in the diff"
+    },
+    {
+      "file": "README.md",
+      "line": 16,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "1 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [16]"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 9,
+      "severity": "low",
+      "category": "correctness",
+      "message": "mutable default argument in compute()",
+      "suggested_fix": "Default to None and create the value inside the function.",
+      "evidence": "def compute(...=<mutable>)"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 18,
+      "severity": "medium",
+      "category": "maintainability",
+      "message": "bare 'except:' catches everything incl. KeyboardInterrupt",
+      "suggested_fix": "Catch a specific exception (e.g. except ValueError).",
+      "evidence": "except: without exception type"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 15,
+      "severity": "high",
+      "category": "security",
+      "message": "use of eval() on dynamically built strings",
+      "suggested_fix": "Avoid eval/exec; use ast.literal_eval for data parsing or an explicit dispatch table.",
+      "evidence": "eval(...) at line 15"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 5,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "2 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [5, 12]"
+    },
+    {
+      "file": "app/report.py",
+      "line": 17,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "1 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [17]"
+    }
+  ],
+  "failures": [],
+  "summary": "This PR intentionally introduces flawed sample code to exercise Patchter's detection paths. While the demo purpose is clear, the code contains several judgment-level issues beyond the analyzer's mechanical findings: silent exception swallowing in compute(), a potential negative-width bug in format_line(), unchecked row indexing in table(), and a complete lack of test coverage for the new modules. These would be blockers in production code.",
+  "usage": {
+    "calls": 2,
+    "prompt_tokens": 2173,
+    "completion_tokens": 3605,
+    "total_tokens": 5778
+  },
+  "started_at": "2026-12-02T12:54:09+00:00",
+  "finished_at": "2026-12-02T12:55:58+00:00",
+  "provider": "nvidia:nvidia/nemotron-3-ultra-550b-a55b"
+}

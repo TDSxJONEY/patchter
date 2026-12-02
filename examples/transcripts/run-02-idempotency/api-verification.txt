@@ -1,0 +1,4 @@
+﻿total comments on PR: 1
+patchter comments: 1 (must be exactly 1)
+  id: 7345775332 | updated_at: 2026-12-02T12:55:57Z | marker line: ['<!-- patchter-review TDSxJONEY/pr-playground#1 -->']
+  body mentions run 351f55d7: False | run from run-02: False
