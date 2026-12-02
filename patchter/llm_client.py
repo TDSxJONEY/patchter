@@ -85,6 +85,7 @@ class LLMClient:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[], float] = random.random,
         mock_responses: list[str] | None = None,
+        on_event: Callable[[str, dict], None] | None = None,
     ) -> None:
         if not providers:
             raise ValueError("LLMClient requires at least one provider")
@@ -94,15 +95,21 @@ class LLMClient:
         self.timeout_seconds = timeout_seconds
         self._sleep = sleep
         self._jitter = jitter
+        self._on_event = on_event
         self._mock_queue: deque[str] = deque(mock_responses or [])
         self._sdk_clients: dict[str, OpenAI] = {}
         self.usage = Usage()
         self.call_log: list[dict[str, str]] = []
 
+    def _emit(self, event: str, **data) -> None:
+        """Publish retry/fallback events so traces show the recovery story."""
+        if self._on_event is not None:
+            self._on_event(event, **data)
+
     # ---------- construction ----------
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> LLMClient:
+    def from_settings(cls, settings: Settings, on_event: Callable[[str, dict], None] | None = None) -> LLMClient:
         """Build a client from Settings: provider chain + retry policy."""
         providers = [settings.provider_spec(name) for name in settings.provider_chain()]
         return cls(
@@ -110,6 +117,7 @@ class LLMClient:
             max_retries=settings.llm_max_retries,
             backoff_base=settings.llm_backoff_base_seconds,
             timeout_seconds=settings.llm_timeout_seconds,
+            on_event=on_event,
         )
 
     # ---------- main entrypoint ----------
@@ -144,8 +152,22 @@ class LLMClient:
                         # Keep EVERY provider's final reason. "Last error only"
                         # hid a live 410 EOL behind a fallback 404 in Phase 3.
                         provider_errors.append(f"{provider.name}: {exc}")
+                        if provider is not self.providers[-1]:
+                            self._emit(
+                                "llm_provider_switch",
+                                from_provider=provider.name,
+                                reason=str(exc),
+                            )
                         break  # this provider is done; try the next one
-                    self._sleep(self._backoff(attempt))
+                    delay = self._backoff(attempt)
+                    self._emit(
+                        "llm_retry",
+                        provider=provider.name,
+                        attempt=attempt,
+                        error=str(exc),
+                        backoff_seconds=round(delay, 3),
+                    )
+                    self._sleep(delay)
         detail = " | ".join(provider_errors) or "no attempts made"
         raise LLMError(
             f"all providers failed after {attempts_total} attempt(s): {detail}",

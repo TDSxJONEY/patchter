@@ -57,7 +57,7 @@ class FaultyLLMClient(LLMClient):
         self._injector = injector
 
     @classmethod
-    def from_settings(cls, settings, *, injector: FaultInjector) -> FaultyLLMClient:
+    def from_settings(cls, settings, *, injector: FaultInjector, on_event=None) -> FaultyLLMClient:
         from patchter.config import Settings  # local import: avoids circulars
 
         assert isinstance(settings, Settings)
@@ -66,7 +66,9 @@ class FaultyLLMClient(LLMClient):
             providers,
             max_retries=settings.llm_max_retries,
             backoff_base=settings.llm_backoff_base_seconds,
+            timeout_seconds=settings.llm_timeout_seconds,
             injector=injector,
+            on_event=on_event,
         )
 
     def _call(self, provider, messages, *, attempt_number, purpose, want_json,
@@ -89,8 +91,8 @@ class FaultyLLMClient(LLMClient):
         )
 
 
-def build_client(settings, injector: FaultInjector) -> LLMClient:
+def build_client(settings, injector: FaultInjector, on_event=None) -> LLMClient:
     """Pick the right client class for the requested fault profile."""
     if injector.enabled and injector.name == "llm_429":
-        return FaultyLLMClient.from_settings(settings, injector=injector)
-    return LLMClient.from_settings(settings)
+        return FaultyLLMClient.from_settings(settings, injector=injector, on_event=on_event)
+    return LLMClient.from_settings(settings, on_event=on_event)

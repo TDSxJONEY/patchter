@@ -89,7 +89,7 @@ def run_review(
             report.repo, report.pr_number = repo, number
             tracer.log("pr_resolved", repo=repo, pr=number)
             settings.validate_for_use()
-            client = build_client(settings, injector)
+            client = build_client(settings, injector, on_event=tracer.log)
             registry = build_registry(settings)
             budgets = Budgets(max_steps=settings.max_steps)
             report.plan = _plan(

@@ -131,6 +131,31 @@ def test_empty_chain_is_rejected():
         LLMClient([])
 
 
+def test_retry_and_provider_switch_events_are_emitted():
+    events: list = []
+    client = LLMClient(
+        [provider("p1"), provider("p2")], max_retries=2,
+        sleep=lambda s: None, jitter=lambda: 0.0,
+        on_event=lambda event, **data: events.append((event, data)),
+    )
+
+    def fake(prov, messages, *, attempt_number, purpose, want_json, temperature, max_tokens):
+        if prov.name == "p1":
+            raise LLMError("rate limited", retryable=True, provider="p1")
+        from patchter.llm_client import LLMResponse
+
+        return LLMResponse(text="ok", provider="p2", model="m", prompt_tokens=0,
+                           completion_tokens=0, attempts=attempt_number)
+
+    client._call = fake
+    assert client.complete([{"role": "user", "content": "x"}]).text == "ok"
+    kinds = [event for event, _ in events]
+    assert kinds == ["llm_retry", "llm_provider_switch"]
+    retry_event = dict(events[0][1])
+    assert retry_event["provider"] == "p1" and retry_event["attempt"] == 1
+    assert dict(events[1][1])["from_provider"] == "p1"
+
+
 # ---------- SDK exception classification ----------
 
 
