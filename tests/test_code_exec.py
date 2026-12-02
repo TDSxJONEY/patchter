@@ -78,6 +78,29 @@ def test_files_without_content_are_skipped():
     assert result.output["files_analyzed"] == 0
 
 
+def test_diff_only_input_gets_generic_checks_not_ast_fabrication():
+    """A diff hunk fed to ast.parse yields bogus syntax errors — so patch-only
+    inputs must run diff-safe checks only, and say so."""
+    patch = "@@ -0,0 +1,2 @@\n+def broken(:\n+x = 1  # TODO: finish this line"
+    result = TOOL.run(action="analyze_files", files=[{"filename": "a.py", "patch": patch}])
+    assert result.ok
+    assert result.output["files_analyzed"] == 1
+    # no fake syntax finding for the incomplete def...
+    assert not any(f["category"] == "syntax" for f in result.output["findings"])
+    # ...but the TODO marker on the added line IS reported
+    assert any("TODO/FIXME" in f["message"] for f in result.output["findings"])
+    assert any("diff only" in note for note in result.output["notes"])
+
+
+def test_full_contents_take_priority_over_patches():
+    result = TOOL.run(
+        action="analyze_files",
+        files=[{"filename": "a.py", "content": "x = eval('1')\n", "patch": "@@ x"}],
+    )
+    assert any("eval()" in f["message"] for f in result.output["findings"])
+    assert result.output["notes"] == []  # analyzed from full content, no caveat
+
+
 # ---------- external analyzer plumbing ----------
 
 

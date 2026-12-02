@@ -58,13 +58,20 @@ class CodeExecTool(Tool):
             raise ValueError(
                 f"unknown analyzers {unknown}; valid: {['builtin'] + sorted(ANALYZERS)}"
             )
-        contents = self._contents(files)
+        contents, patch_only = self._split_inputs(files)
 
         findings: list[Finding] = []
         notes: list[str] = []
         if "builtin" in analyzers:
             for path, content in contents.items():
                 findings.extend(self._builtin_checks(path, content))
+            for path, patch in patch_only.items():
+                findings.extend(self._patch_checks(path, patch))
+            if patch_only:
+                notes.append(
+                    f"{len(patch_only)} file(s) analyzed from diff only; AST checks "
+                    "skipped — fetch full contents with github.get_contents first"
+                )
         external = [name for name in analyzers if name != "builtin"]
         if external:
             ext_findings, ext_notes = self._run_external(contents, external)
@@ -72,7 +79,7 @@ class CodeExecTool(Tool):
             notes.extend(ext_notes)
 
         return {
-            "files_analyzed": len(contents),
+            "files_analyzed": len(contents) + len(patch_only),
             "analyzers_run": list(analyzers),
             "findings": [finding.to_dict() for finding in findings],
             "notes": notes,
@@ -345,16 +352,40 @@ class CodeExecTool(Tool):
     # ---------- helpers ----------
 
     @staticmethod
-    def _contents(files: list[dict[str, Any]]) -> dict[str, str]:
-        """Map path -> full file content; skips files without content."""
+    def _split_inputs(files: list[dict[str, Any]]) -> tuple[dict[str, str], dict[str, str]]:
+        """Split planned inputs into (full contents, diff-only patches).
+
+        Full contents (from github.get_contents) get every check; patches
+        (from github.get_files) get only diff-safe checks — parsing a diff
+        hunk as Python would report bogus syntax errors.
+        """
         contents: dict[str, str] = {}
+        patch_only: dict[str, str] = {}
         for item in files:
-            if not isinstance(item, dict) or not item.get("filename"):
+            if not isinstance(item, dict):
                 continue
-            content = item.get("content")
-            if content:
-                contents[item["filename"]] = content
-        return contents
+            path = item.get("filename") or item.get("path")
+            if not path:
+                continue
+            if item.get("content"):
+                contents[path] = item["content"]
+            elif item.get("patch"):
+                patch_only[path] = item["patch"]
+        return contents, patch_only
+
+    def _patch_checks(self, path: str, patch: str) -> list[Finding]:
+        """Diff-safe checks: run generic checks over the ADDED lines only."""
+        return self._generic_checks(path, "\n".join(self._added_lines(patch)))
+
+    @staticmethod
+    def _added_lines(patch: str) -> list[str]:
+        added: list[str] = []
+        for line in patch.splitlines():
+            if line.startswith(("+++", "---", "@@")):
+                continue
+            if line.startswith("+"):
+                added.append(line[1:])
+        return added
 
     def _ok(self, output: dict[str, Any]) -> ToolResult:
         return ToolResult(tool=self.name, ok=True, output=output)

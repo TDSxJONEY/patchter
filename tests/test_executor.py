@@ -2,8 +2,7 @@
 import pytest
 
 from patchter.executor import Budgets, execute_plan
-from patchter.faults import FaultInjector, FaultyLLM, github_fault_result
-from patchter.llm_client import LLMError
+from patchter.faults import FaultInjector, github_fault_result
 from patchter.schemas import Plan, Step, ToolResult
 from patchter.trace import TraceLogger
 
@@ -68,6 +67,44 @@ def test_steps_run_in_order_and_outputs_merge():
     # context injection filled repo/number for the github step
     assert github.calls[0]["repo"] == "o/r"
     assert github.calls[0]["number"] == 7
+
+
+def test_analyze_step_receives_fetched_contents_via_output_routing():
+    """The LLM omits 'files'; the executor wires in earlier tool outputs."""
+    github = FakeTool("github", [
+        ToolResult(tool="github", ok=True, output={
+            "contents": [{"filename": "a.py", "content": "x = 1\n"}],
+            "skipped": [],
+        })
+    ])
+    code = FakeTool("code_exec", [ToolResult(tool="code_exec", ok=True, output={"findings": []})])
+    plan = plan_of(
+        {"description": "fetch contents", "tool": "github",
+         "inputs": {"action": "get_contents"}, "expected": "contents"},
+        {"description": "analyze", "tool": "code_exec",
+         "inputs": {"action": "analyze_files"}, "expected": "findings"},
+    )
+    result, _ = run(plan, {"github": github, "code_exec": code})
+    assert [o.status for o in result.outcomes] == ["completed", "completed"]
+    assert code.calls[0]["files"] == [{"filename": "a.py", "content": "x = 1\n"}]
+
+
+def test_analyze_step_falls_back_to_file_list_when_no_contents_step():
+    github = FakeTool("github", [
+        ToolResult(tool="github", ok=True, output={"files": [
+            {"filename": "a.py", "patch": "@@ x"}
+        ]})
+    ])
+    code = FakeTool("code_exec", [ToolResult(tool="code_exec", ok=True, output={"findings": []})])
+    plan = plan_of(
+        {"description": "list files", "tool": "github",
+         "inputs": {"action": "get_files"}, "expected": "file list"},
+        {"description": "analyze", "tool": "code_exec",
+         "inputs": {"action": "analyze_files"}, "expected": "findings"},
+    )
+    result, _ = run(plan, {"github": github, "code_exec": code})
+    assert [o.status for o in result.outcomes] == ["completed", "completed"]
+    assert code.calls[0]["files"] == [{"filename": "a.py", "patch": "@@ x"}]
 
 
 def test_unknown_tool_fails_the_step_without_crashing():
@@ -209,15 +246,25 @@ def test_injected_timeout_is_retried_by_the_executor():
     assert any(e.get("fault") == "github_timeout" for e in tracer.events)
 
 
-def test_faulty_llm_raises_once_then_delegates():
-    class Inner:
-        def complete(self, messages, **kw):
-            return "real answer"
+def test_faulty_llm_429_is_recovered_by_client_retry():
+    """The injected 429 fires INSIDE the retry loop: attempt 1 dies, attempt
+    2 (mock provider) succeeds — proving the client's own recovery handles it."""
+    from patchter.config import ProviderSpec
+    from patchter.faults import FaultyLLMClient
 
-    faulty = FaultyLLM(Inner(), FaultInjector("llm_429"))
-    with pytest.raises(LLMError, match="simulated fault llm_429"):
-        faulty.complete([])
-    assert faulty.complete([]) == "real answer"  # second call passes through
+    mock_provider = ProviderSpec(
+        name="mock", kind="mock", base_url="", api_key="", model="m"
+    )
+    faulty = FaultyLLMClient(
+        [mock_provider], max_retries=2, sleep=lambda s: None, jitter=lambda: 0.0,
+        injector=FaultInjector("llm_429"),
+    )
+    first = faulty.complete([{"role": "user", "content": "x"}], purpose="plan")
+    assert first.provider == "mock"
+    assert first.attempts == 2  # one burned on the injected 429
+    # the fault is one-shot: the next call goes through untouched
+    second = faulty.complete([{"role": "user", "content": "x"}], purpose="synthesis")
+    assert second.attempts == 1
 
 
 def test_unknown_fault_is_rejected_at_construction():

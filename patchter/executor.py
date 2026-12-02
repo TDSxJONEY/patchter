@@ -89,6 +89,7 @@ def execute_plan(
             tool,
             tracer,
             context=context,
+            outputs=result.outputs,
             planner_fn=planner_fn,
             budgets=budgets,
             injector=injector,
@@ -121,6 +122,7 @@ def _run_step_with_recovery(
     tracer: TraceLogger,
     *,
     context: dict[str, Any],
+    outputs: dict[str, Any],
     planner_fn: PlannerFn | None,
     budgets: Budgets,
     injector: FaultInjector,
@@ -129,7 +131,7 @@ def _run_step_with_recovery(
 ):
     """Run one step with retries; on final failure, try a replan. Returns
     (outcome, replanned_steps_or_None)."""
-    inputs = _fill_context(step.inputs, context)
+    inputs = _fill_context(step.inputs, context, outputs)
     last_error = ""
 
     for attempt in range(1, step.max_attempts + 1):
@@ -173,13 +175,31 @@ def _run_step_with_recovery(
     return StepOutcome(step=step, status="failed", attempts=step.max_attempts, error=last_error), None
 
 
-def _fill_context(inputs: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-    """Inject known run context into github steps the LLM left incomplete."""
+def _fill_context(
+    inputs: dict[str, Any],
+    context: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Complete step inputs with known run context and earlier tool outputs.
+
+    LLMs routinely omit plumbing (repo/number, or the files list for analysis).
+    Rather than failing the step, the executor wires in what it already knows —
+    full contents from a get_contents step, else the file list from get_files.
+    """
     filled = dict(inputs)
     if context.get("repo") and not filled.get("repo"):
         filled["repo"] = context["repo"]
     if context.get("number") and not filled.get("number"):
         filled["number"] = context["number"]
+    if filled.get("action") == "analyze_files" and not filled.get("files"):
+        outputs = outputs or {}
+        fetched = outputs.get("get_contents", {}).get("contents")
+        if fetched:
+            filled["files"] = fetched
+        else:
+            listed = outputs.get("get_files", {}).get("files")
+            if listed:
+                filled["files"] = listed
     return filled
 
 

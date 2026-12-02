@@ -37,6 +37,8 @@ Rules:
 documented inputs.
 - Each step must be independently verifiable from its expected result.
 - For github steps, inputs must include "repo" and "number".
+- Before code_exec.analyze_files, fetch full file contents with \
+github.get_contents: analysis needs whole files, not just diffs.
 - Do not plan steps that post comments; reporting happens after execution.
 """
 

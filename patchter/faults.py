@@ -46,35 +46,51 @@ def github_fault_result(injector: FaultInjector) -> ToolResult | None:
     return None
 
 
-class FaultyLLM:
-    """Transparent LLM wrapper that raises a simulated 429 once.
+class FaultyLLMClient(LLMClient):
+    """LLMClient subclass that fires a simulated 429 once, INSIDE the retry
+    loop — so the client's own backoff/fallback policy handles it exactly like
+    a real rate limit. (A wrapper that raises outside ``complete`` would bypass
+    the retry logic entirely and prove nothing about recovery.)"""
 
-    Deliberately NOT a subclass of LLMClient: it only forwards ``complete``,
-    which is the entire surface callers use.
-    """
-
-    def __init__(self, inner: LLMClient, injector: FaultInjector) -> None:
-        self._inner = inner
+    def __init__(self, *args, injector: FaultInjector, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
         self._injector = injector
 
-    @property
-    def providers(self):
-        return self._inner.providers
+    @classmethod
+    def from_settings(cls, settings, *, injector: FaultInjector) -> FaultyLLMClient:
+        from patchter.config import Settings  # local import: avoids circulars
 
-    @property
-    def usage(self):
-        return self._inner.usage
+        assert isinstance(settings, Settings)
+        providers = [settings.provider_spec(name) for name in settings.provider_chain()]
+        return cls(
+            providers,
+            max_retries=settings.llm_max_retries,
+            backoff_base=settings.llm_backoff_base_seconds,
+            injector=injector,
+        )
 
-    @property
-    def call_log(self):
-        return self._inner.call_log
-
-    def complete(self, messages, **kwargs):
-        if self._injector.should_fire() and self._injector.name == "llm_429":
+    def _call(self, provider, messages, *, attempt_number, purpose, want_json,
+              temperature, max_tokens):
+        if self._injector.name == "llm_429" and self._injector.should_fire():
             self._injector.mark_fired()
             raise LLMError(
                 "simulated fault llm_429: rate limit exceeded",
                 retryable=True,
-                provider="injected",
+                provider=provider.name,
             )
-        return self._inner.complete(messages, **kwargs)
+        return super()._call(
+            provider,
+            messages,
+            attempt_number=attempt_number,
+            purpose=purpose,
+            want_json=want_json,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+
+def build_client(settings, injector: FaultInjector) -> LLMClient:
+    """Pick the right client class for the requested fault profile."""
+    if injector.enabled and injector.name == "llm_429":
+        return FaultyLLMClient.from_settings(settings, injector=injector)
+    return LLMClient.from_settings(settings)

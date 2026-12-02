@@ -135,3 +135,63 @@ def test_upsert_without_token_is_actionable_failure():
     )
     assert not result.ok
     assert "GITHUB_TOKEN" in result.error
+
+
+# ---------- get_contents: full files at PR head ----------
+
+
+def setup_contents_mocks(requests_mock: rm.Mocker, contents_json, size=42):
+    requests_mock.get("https://api.github.com/repos/o/r/pulls/7", json=PR_JSON)
+    requests_mock.get("https://api.github.com/repos/o/r/pulls/7/files", json=FILES_PAGE_1)
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/contents/a.py", json=contents_json
+    )
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/contents/b.txt",
+        json={"content": "", "size": 3},
+    )
+
+
+def test_get_contents_decodes_base64_at_head_sha(requests_mock: rm.Mocker):
+    import base64
+
+    payload = base64.b64encode(b"x = eval('1')\n").decode()
+    setup_contents_mocks(
+        requests_mock, {"content": payload, "size": 13}
+    )
+    result = GitHubTool(token="t").run(action="get_contents", repo="o/r", number=7)
+    assert result.ok
+    assert result.output["head_sha"] == "abc123"
+    file_entry = result.output["contents"][0]
+    assert file_entry["filename"] == "a.py"
+    assert file_entry["content"] == "x = eval('1')\n"
+    # fetched at the PR head, not the default branch
+    assert requests_mock.last_request.qs.get("ref") == ["abc123"]
+
+
+def test_get_contents_skips_oversized_files(requests_mock: rm.Mocker):
+    setup_contents_mocks(requests_mock, {"content": "", "size": 999_999})
+    result = GitHubTool(token="t").run(action="get_contents", repo="o/r", number=7)
+    assert result.ok
+    # a.py is skipped as oversized; the tiny b.txt still comes through
+    assert [c["filename"] for c in result.output["contents"]] == ["b.txt"]
+    assert any(
+        s["filename"] == "a.py" and "too large" in s["reason"]
+        for s in result.output["skipped"]
+    )
+
+
+def test_get_contents_accepts_explicit_paths(requests_mock: rm.Mocker):
+    import base64
+
+    payload = base64.b64encode(b"y = 1\n").decode()
+    requests_mock.get("https://api.github.com/repos/o/r/pulls/7", json=PR_JSON)
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/contents/lib/core.py",
+        json={"content": payload, "size": 7},
+    )
+    result = GitHubTool(token="t").run(
+        action="get_contents", repo="o/r", number=7, paths=["lib/core.py"]
+    )
+    assert result.ok
+    assert result.output["contents"][0]["filename"] == "lib/core.py"

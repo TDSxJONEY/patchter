@@ -113,9 +113,11 @@ class Settings:
         already set; real environment variables always win so CI can override.
         """
         env: dict[str, str] = dict(os.environ if environ is None else environ)
-        if dotenv_path is None:
+        if dotenv_path is None and environ is None:
+            # Real runs seed from ./.env; callers passing an explicit
+            # environment get exactly what they passed (tests, CI).
             dotenv_path = Path(".env")
-        if dotenv_path.exists():
+        if dotenv_path is not None and dotenv_path.exists():
             for key, value in load_dotenv_file(dotenv_path).items():
                 env.setdefault(key, value)
 

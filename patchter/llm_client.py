@@ -25,7 +25,7 @@ from openai import (
     RateLimitError,
 )
 
-from patchter.config import ProviderSpec
+from patchter.config import ProviderSpec, Settings
 from patchter.schemas import Usage
 
 
@@ -62,8 +62,10 @@ def is_retryable_sdk_error(exc: BaseException) -> bool:
 # Canned responses for the offline mock provider, keyed by call purpose.
 MOCK_DEFAULTS: dict[str, str] = {
     "plan": '{"rationale": "mock plan", "steps": ['
-    '{"description": "Fetch the PR diff", "tool": "github", '
-    '"inputs": {"action": "get_files"}}, '
+    '{"description": "Fetch PR metadata", "tool": "github", '
+    '"inputs": {"action": "get_pr"}}, '
+    '{"description": "Fetch full file contents at head", "tool": "github", '
+    '"inputs": {"action": "get_contents"}}, '
     '{"description": "Analyze changed files", "tool": "code_exec", '
     '"inputs": {"action": "analyze_files"}}]}',
     "synthesis": '{"summary": "mock synthesis", "findings": []}',
@@ -94,6 +96,18 @@ class LLMClient:
         self._sdk_clients: dict[str, OpenAI] = {}
         self.usage = Usage()
         self.call_log: list[dict[str, str]] = []
+
+    # ---------- construction ----------
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> LLMClient:
+        """Build a client from Settings: provider chain + retry policy."""
+        providers = [settings.provider_spec(name) for name in settings.provider_chain()]
+        return cls(
+            providers,
+            max_retries=settings.llm_max_retries,
+            backoff_base=settings.llm_backoff_base_seconds,
+        )
 
     # ---------- main entrypoint ----------
 

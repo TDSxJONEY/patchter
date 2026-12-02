@@ -10,7 +10,9 @@ it in place. A reviewer's PR stays clean; the log stays complete.
 """
 from __future__ import annotations
 
+import base64
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -34,8 +36,9 @@ class GitHubError(Exception):
 class GitHubTool(Tool):
     name = "github"
     description = (
-        "Read pull-request data from the GitHub API and maintain a single "
-        "sticky review comment. Actions: get_pr, get_files, upsert_comment."
+        "Read pull-request data and full file contents from the GitHub API, "
+        "and maintain a single sticky review comment. Actions: get_pr, "
+        "get_files, get_contents, upsert_comment."
     )
 
     def __init__(self, token: str = "", timeout: int = DEFAULT_TIMEOUT) -> None:
@@ -52,6 +55,7 @@ class GitHubTool(Tool):
         handlers = {
             "get_pr": self._get_pr,
             "get_files": self._get_files,
+            "get_contents": self._get_contents,
             "upsert_comment": self._upsert_comment,
         }
         handler = handlers.get(str(action))
@@ -117,6 +121,63 @@ class GitHubTool(Tool):
             "file_count": len(files),
             "reviewable_count": len(reviewable),
             "files": files,
+        }
+
+    def _get_contents(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Fetch full contents of changed files at the PR head.
+
+        Why this exists: /files returns diffs (patches), which are unusable for
+        whole-file static analysis — parsing a diff hunk as Python yields
+        bogus syntax errors. So analysis input = real file contents, fetched
+        at the PR's head SHA.
+        """
+        self.require(inputs, "repo", "number")
+        repo, number = inputs["repo"], int(inputs["number"])
+        max_files = int(inputs.get("max_files", 20))
+        max_bytes = int(inputs.get("max_file_bytes", 500_000))
+        pr = self._get_pr({"repo": repo, "number": number})
+        head_sha = pr["head_sha"]
+        if not head_sha:
+            raise GitHubError(422, "PR has no head SHA to fetch contents at")
+
+        wanted = inputs.get("paths")
+        if wanted:
+            paths = list(wanted)
+        else:
+            files = self._get_files({"repo": repo, "number": number})
+            paths = [f["filename"] for f in files.get("files", [])]
+
+        contents: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        for path in paths[:max_files]:
+            quoted = quote(path, safe="/")
+            try:
+                item = self._request(
+                    "GET",
+                    f"/repos/{repo}/contents/{quoted}",
+                    params={"ref": head_sha},
+                )
+            except GitHubError as exc:
+                skipped.append({"filename": path, "reason": f"api error {exc.status}"})
+                continue
+            if item.get("size", 0) > max_bytes:
+                skipped.append(
+                    {"filename": path, "reason": f"too large ({item['size']} bytes)"}
+                )
+                continue
+            encoded = item.get("content", "")
+            text = base64.b64decode(encoded).decode("utf-8", errors="replace") if encoded else ""
+            contents.append({"filename": path, "content": text})
+        if len(paths) > max_files:
+            skipped.append(
+                {"filename": f"...{len(paths) - max_files} more", "reason": "max_files cap"}
+            )
+        return {
+            "repo": repo,
+            "number": number,
+            "head_sha": head_sha,
+            "contents": contents,
+            "skipped": skipped,
         }
 
     def _upsert_comment(self, inputs: dict[str, Any]) -> dict[str, Any]:
