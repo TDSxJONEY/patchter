@@ -145,6 +145,7 @@ def _run_step_with_recovery(
             result = tool.run(**inputs)
         duration_ms = int((clock() - started) * 1000)
         tracer.tool_result(tool.name, result.ok, duration_ms, result.error)
+        _trace_rate_limit(tool, tracer)
         if result.ok and _verify(step, result):
             return StepOutcome(step=step, status="completed", result=result, attempts=attempt), None
         last_error = result.error or "verification failed: empty or implausible output"
@@ -173,6 +174,13 @@ def _run_step_with_recovery(
             tracer.error("replan failed", error=str(exc))
 
     return StepOutcome(step=step, status="failed", attempts=step.max_attempts, error=last_error), None
+
+
+def _trace_rate_limit(tool: Tool, tracer: TraceLogger) -> None:
+    """Surface GitHub quota pressure BEFORE it turns into a failure."""
+    rate = getattr(tool, "last_rate_limit", None)
+    if isinstance(rate, dict) and rate.get("remaining") is not None and rate["remaining"] <= 5:
+        tracer.log("github_rate_limit", tool=tool.name, **rate)
 
 
 def _fill_context(

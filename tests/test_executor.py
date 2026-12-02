@@ -107,6 +107,28 @@ def test_analyze_step_falls_back_to_file_list_when_no_contents_step():
     assert code.calls[0]["files"] == [{"filename": "a.py", "patch": "@@ x"}]
 
 
+def test_low_github_quota_is_traced_before_it_fails():
+    """Quota pressure is an early-warning signal, not just a failure detail."""
+    github = FakeTool("github", [ToolResult(tool="github", ok=True, output={"sha": "x"})])
+    github.last_rate_limit = {"limit": 60, "remaining": 2, "reset_in": 900, "resource": "core"}
+    plan = plan_of({"description": "fetch", "tool": "github", "inputs": {"action": "get_pr"},
+                    "expected": "pr"})
+    _, tracer = run(plan, {"github": github})
+    events = [e for e in tracer.events if e["event"] == "github_rate_limit"]
+    assert len(events) == 1
+    assert events[0]["remaining"] == 2
+    assert events[0]["reset_in"] == 900
+
+
+def test_healthy_quota_is_not_traced():
+    github = FakeTool("github", [ToolResult(tool="github", ok=True, output={"sha": "x"})])
+    github.last_rate_limit = {"limit": 5000, "remaining": 4321, "reset_in": 900}
+    plan = plan_of({"description": "fetch", "tool": "github", "inputs": {"action": "get_pr"},
+                    "expected": "pr"})
+    _, tracer = run(plan, {"github": github})
+    assert not any(e["event"] == "github_rate_limit" for e in tracer.events)
+
+
 def test_unknown_tool_fails_the_step_without_crashing():
     plan = plan_of({"description": "x", "tool": "telepathy", "inputs": {}})
     result, _ = run(plan, {})
