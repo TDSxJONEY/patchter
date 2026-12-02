@@ -8,11 +8,17 @@ from __future__ import annotations
 
 from patchter.config import Settings
 from patchter.tools.base import Tool
+from patchter.tools.code_exec import CodeExecTool
 from patchter.tools.github import GitHubTool
 
 
 def build_registry(settings: Settings) -> dict[str, Tool]:
-    """Instantiate the toolset for a run."""
+    """Instantiate the toolset for a run.
+
+    Adding a capability = one new entry here + the tool module; the planner
+    prompt is generated from this registry, so it stays in sync automatically.
+    """
     return {
         "github": GitHubTool(token=settings.github_token),
+        "code_exec": CodeExecTool(),
     }
