@@ -63,6 +63,7 @@ def test_invalid_ref_exits_2(tmp_path, env):
 
 
 def test_missing_api_key_is_a_usage_error(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # isolate from the developer's populated .env
     monkeypatch.setenv("LLM_PROVIDER", "nvidia")
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     code = main(["review", "--pr", "o/r#7", "--out", str(tmp_path)])

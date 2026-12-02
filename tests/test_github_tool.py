@@ -94,7 +94,7 @@ def test_unknown_action_and_missing_inputs():
 
 
 def test_upsert_creates_then_updates_sticky_comment(requests_mock: rm.Mocker):
-    marker = GitHubTool.marker("run-1", "sha-1")
+    marker = GitHubTool.marker("o/r", 7)  # PR-scoped, so every run finds it
     tool = GitHubTool(token="t")
 
     # first run: no existing comment -> POST create
@@ -113,7 +113,8 @@ def test_upsert_creates_then_updates_sticky_comment(requests_mock: rm.Mocker):
     assert result.output["action"] == "created"
     assert marker in requests_mock.last_request.json()["body"]
 
-    # second run: our marked comment exists -> PATCH in place, no new comment
+    # second run with a DIFFERENT run_id/SHA: same PR -> same marker -> PATCH.
+    # A per-run marker here would have POSTed a duplicate comment instead.
     requests_mock.get(
         "https://api.github.com/repos/o/r/issues/7/comments",
         json=[{"id": 555, "body": f"older\n{marker}"}],
@@ -123,7 +124,7 @@ def test_upsert_creates_then_updates_sticky_comment(requests_mock: rm.Mocker):
     )
     result = tool.run(
         action="upsert_comment", repo="o/r", number=7, body="v2",
-        run_id="run-1", head_sha="sha-1",
+        run_id="run-2", head_sha="sha-2",
     )
     assert result.ok
     assert result.output == {"action": "updated", "comment_id": 555}

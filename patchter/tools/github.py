@@ -236,10 +236,10 @@ class GitHubTool(Tool):
     def _upsert_comment(self, inputs: dict[str, Any]) -> dict[str, Any]:
         self.require(inputs, "repo", "number", "body", "run_id", "head_sha")
         repo, number = inputs["repo"], int(inputs["number"])
-        body, run_id, head_sha = inputs["body"], inputs["run_id"], inputs["head_sha"]
+        body, _run_id, _head_sha = inputs["body"], inputs["run_id"], inputs["head_sha"]
         if not self._token:
             raise GitHubError(401, "GITHUB_TOKEN required to post or update comments")
-        marker = self.marker(run_id, head_sha)
+        marker = self.marker(repo, number)
         if marker not in body:
             body = f"{body}\n\n{marker}"  # always embed, so the next run can find us
         existing_id = self._find_comment(repo, number, marker)
@@ -254,9 +254,15 @@ class GitHubTool(Tool):
     # ---------- internals ----------
 
     @staticmethod
-    def marker(run_id: str, head_sha: str) -> str:
-        """Hidden marker identifying Patchter's sticky comment for one run+SHA."""
-        return f"{MARKER_PREFIX} run={run_id} sha={head_sha} -->"
+    def marker(repo: str, number: int) -> str:
+        """Hidden marker identifying Patchter's sticky comment for ONE PR.
+
+        Deliberately PR-scoped, not run-scoped: a per-run marker would make
+        every review POST a fresh comment and spam the PR thread. The run id
+        and head SHA live in the visible body instead, so history is readable
+        while the comment stays singular.
+        """
+        return f"{MARKER_PREFIX} {repo}#{number} -->"
 
     def _find_comment(self, repo: str, number: int, marker: str) -> int | None:
         """Find our own sticky comment by marker, so we PATCH instead of POST."""
