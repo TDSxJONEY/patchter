@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "patchter"
+version = "0.1.0"
+description = "Patchter — an autonomous PR-review & engineering agent: plans, uses tools, self-corrects, reports."
+requires-python = ">=3.9"
+dependencies = [
+    "openai>=1.40,<2",
+    "requests>=2.31,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "requests-mock>=1.11",
+    "ruff>=0.4",
+]
+tools = [
+    "flake8>=6",
+    "radon>=6",
+    "bandit>=1.7",
+]
+
+[project.urls]
+Repository = "https://github.com/TDSxJONEY/patchter"
+
+[tool.setuptools]
+packages = ["patchter"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
