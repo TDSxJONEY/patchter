@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import base64
 import fnmatch
-from collections.abc import Sequence
+import random
+import time
+from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -70,10 +72,18 @@ class GitHubTool(Tool):
         token: str = "",
         timeout: int = DEFAULT_TIMEOUT,
         deny_globs: Sequence[str] = DEFAULT_DENY_GLOBS,
+        max_retries: int = 3,
+        backoff_base: float = 1.0,
+        sleep: Callable[[float], None] = time.sleep,
+        jitter: Callable[[], float] = random.random,
     ) -> None:
         self._token = token
         self._timeout = timeout
         self._deny_globs = tuple(deny_globs)
+        self._max_retries = max(1, max_retries)
+        self._backoff_base = backoff_base
+        self._sleep = sleep
+        self._jitter = jitter
         self.last_rate_limit: dict[str, Any] = {}  # traced by the executor
         self._session = requests.Session()
         self._session.headers["Accept"] = "application/vnd.github+json"
@@ -267,24 +277,75 @@ class GitHubTool(Tool):
             page += 1
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """One API call, with in-tool retries for rate limiting.
+
+        429 and 403-with-quota-exhausted are *transient* (GitHub tells you the
+        reset time), so we honour Retry-After / exponential backoff before
+        giving up. Every other 4xx/5xx raises immediately — retrying a 404 or a
+        permission error just wastes quota.
+        """
         headers = kwargs.pop("headers", {})
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        response = self._session.request(
-            method,
-            f"{API_ROOT}{path}",
-            headers=headers,
-            timeout=self._timeout,
-            **kwargs,
-        )
-        if response.status_code >= 400:
-            raise GitHubError(
-                response.status_code,
-                f"{method} {path} -> {response.text[:200]}",
+        url = f"{API_ROOT}{path}"
+        last_error: GitHubError | None = None
+        for attempt in range(1, self._max_retries + 1):
+            response = self._session.request(
+                method, url, headers=headers, timeout=self._timeout, **kwargs
             )
-        if response.status_code == 204 or not response.content:
-            return {}
-        return response.json()
+            self._record_rate_limit(response)
+            if self._is_rate_limited(response):
+                if attempt == self._max_retries:
+                    last_error = GitHubError(
+                        response.status_code,
+                        f"{method} {path} -> rate limited after {attempt} attempts "
+                        f"(quota state traced)",
+                    )
+                    break
+                self._sleep(self._retry_delay(response, attempt))
+                continue
+            if response.status_code >= 400:
+                raise GitHubError(
+                    response.status_code,
+                    f"{method} {path} -> {response.text[:200]}",
+                )
+            if response.status_code == 204 or not response.content:
+                return {}
+            return response.json()
+        raise last_error or GitHubError(None, "unreachable")
+
+    # ---------- rate-limit handling ----------
+
+    @staticmethod
+    def _is_rate_limited(response: requests.Response) -> bool:
+        if response.status_code == 429:
+            return True
+        # A 403 can be "rate limited" OR "forbidden" — only the header tells.
+        return (
+            response.status_code == 403
+            and response.headers.get("X-RateLimit-Remaining") == "0"
+        )
+
+    def _retry_delay(self, response: requests.Response, attempt: int) -> float:
+        retry_after = response.headers.get("Retry-After", "")
+        if retry_after.isdigit():
+            return float(retry_after)  # GitHub tells us exactly how long
+        return self._backoff_base * (2 ** (attempt - 1)) + self._jitter()
+
+    def _record_rate_limit(self, response: requests.Response) -> None:
+        """Expose quota state so the executor can trace pressure before it bites."""
+        headers = response.headers
+        limit = headers.get("X-RateLimit-Limit", "")
+        remaining = headers.get("X-RateLimit-Remaining", "")
+        reset = headers.get("X-RateLimit-Reset", "")
+        if not (limit or remaining or reset):
+            return
+        self.last_rate_limit = {
+            "limit": int(limit) if limit.isdigit() else None,
+            "remaining": int(remaining) if remaining.isdigit() else None,
+            "reset_in": max(0, int(reset) - int(time.time())) if reset.isdigit() else None,
+            "resource": headers.get("X-RateLimit-Resource", "core"),
+        }
 
     @staticmethod
     def _truncate_patch(patch: str, max_lines: int) -> str:

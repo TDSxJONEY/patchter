@@ -139,6 +139,107 @@ def test_upsert_without_token_is_actionable_failure():
     assert "GITHUB_TOKEN" in result.error
 
 
+# ---------- rate limiting ----------
+
+
+def rate_limited_headers(remaining: str = "0", reset: str = "9999999999", limit: str = "60"):
+    return {
+        "X-RateLimit-Limit": limit,
+        "X-RateLimit-Remaining": remaining,
+        "X-RateLimit-Reset": reset,
+        "X-RateLimit-Resource": "core",
+    }
+
+
+def test_429_is_retried_then_succeeds(requests_mock: rm.Mocker):
+    sleeps: list = []
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [
+            {"status_code": 429, "headers": rate_limited_headers()},
+            {"json": PR_JSON, "status_code": 200,
+             "headers": rate_limited_headers(remaining="57", limit="60")},
+        ],
+    )
+    tool = GitHubTool(token="t", max_retries=3, backoff_base=1.0,
+                      sleep=sleeps.append, jitter=lambda: 0.0)
+    result = tool.run(action="get_pr", repo="o/r", number=7)
+    assert result.ok
+    assert sleeps == [1.0]  # one backoff before the successful retry
+    # quota state is exposed for tracing
+    assert tool.last_rate_limit["remaining"] == 57
+    assert tool.last_rate_limit["limit"] == 60
+
+
+def test_persistent_429_fails_after_max_retries(requests_mock: rm.Mocker):
+    sleeps: list = []
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [{"status_code": 429, "headers": rate_limited_headers()} for _ in range(3)],
+    )
+    tool = GitHubTool(token="t", max_retries=3, backoff_base=1.0,
+                      sleep=sleeps.append, jitter=lambda: 0.0)
+    result = tool.run(action="get_pr", repo="o/r", number=7)
+    assert not result.ok
+    assert "rate limited" in result.error
+    assert len(sleeps) == 2  # backing off between attempts, not after the last
+
+
+def test_retry_after_header_is_honoured_over_backoff(requests_mock: rm.Mocker):
+    sleeps: list = []
+    headers = dict(rate_limited_headers(), **{"Retry-After": "61"})
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [
+            {"status_code": 429, "headers": headers},
+            {"json": PR_JSON, "status_code": 200},
+        ],
+    )
+    tool = GitHubTool(token="t", max_retries=2, sleep=sleeps.append)
+    assert tool.run(action="get_pr", repo="o/r", number=7).ok
+    assert sleeps == [61.0]  # GitHub's Retry-After wins
+
+
+def test_403_with_exhausted_quota_is_treated_as_rate_limit(requests_mock: rm.Mocker):
+    sleeps: list = []
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [
+            {"status_code": 403, "headers": rate_limited_headers(remaining="0")},
+            {"json": PR_JSON, "status_code": 200},
+        ],
+    )
+    tool = GitHubTool(token="t", max_retries=2, sleep=sleeps.append, jitter=lambda: 0.0)
+    assert tool.run(action="get_pr", repo="o/r", number=7).ok
+    assert sleeps  # the exhausted-quota 403 got backed off, not failed
+
+
+def test_403_permission_error_is_not_retried(requests_mock: rm.Mocker):
+    sleeps: list = []
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [{"status_code": 403, "headers": rate_limited_headers(remaining="4999"),
+          "json": {"message": "Resource not accessible"}}],
+    )
+    tool = GitHubTool(token="bad", max_retries=3, sleep=sleeps.append)
+    result = tool.run(action="get_pr", repo="o/r", number=7)
+    assert not result.ok
+    assert "403" in result.error
+    assert sleeps == []  # permissions are structural: retrying wastes quota
+
+
+def test_404_is_not_retried(requests_mock: rm.Mocker):
+    sleeps: list = []
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7",
+        [{"status_code": 404, "json": {"message": "Not Found"}}],
+    )
+    tool = GitHubTool(token="t", max_retries=3, sleep=sleeps.append)
+    result = tool.run(action="get_pr", repo="o/r", number=7)
+    assert not result.ok and "404" in result.error
+    assert sleeps == []
+
+
 # ---------- denylist ----------
 
 
