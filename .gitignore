@@ -1,0 +1,28 @@
+# --- Local governance & personal files (NEVER commit) ---
+AGENTS.md
+CLAUDE.md
+MEMORY.md
+.learning/
+
+# --- Secrets & environment ---
+.env
+.env.*
+!.env.example
+
+# --- Local dev environment ---
+.venv/
+venv/
+
+# --- Agent run outputs (transcripts, reports, traces) ---
+out/
+
+# --- Python caches ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
