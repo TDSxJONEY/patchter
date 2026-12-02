@@ -1,0 +1,202 @@
+"""GitHub API tool: read PR data live, and maintain one sticky review comment.
+
+Reads work unauthenticated on public repos (60 req/h); a ``GITHUB_TOKEN``
+raises that to 5,000 req/h and enables comment posting. All data is fetched at
+inference time — Patchter never ships a bundled dataset.
+
+Comment strategy: instead of posting a new comment on every ``synchronize``
+event, the bot keeps ONE comment identified by a hidden HTML marker and PATCHes
+it in place. A reviewer's PR stays clean; the log stays complete.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import requests
+
+from patchter.schemas import ToolResult
+from patchter.tools.base import Tool
+
+API_ROOT = "https://api.github.com"
+MARKER_PREFIX = "<!-- patchter-review"  # hidden HTML comment, stabilises the sticky comment
+DEFAULT_TIMEOUT = 20
+DEFAULT_MAX_DIFF_LINES = 300
+
+
+class GitHubError(Exception):
+    """Unexpected transport failure (distinct from an ok=False ToolResult)."""
+
+    def __init__(self, status: int | None, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class GitHubTool(Tool):
+    name = "github"
+    description = (
+        "Read pull-request data from the GitHub API and maintain a single "
+        "sticky review comment. Actions: get_pr, get_files, upsert_comment."
+    )
+
+    def __init__(self, token: str = "", timeout: int = DEFAULT_TIMEOUT) -> None:
+        self._token = token
+        self._timeout = timeout
+        self._session = requests.Session()
+        self._session.headers["Accept"] = "application/vnd.github+json"
+        self._session.headers["X-GitHub-Api-Version"] = "2022-11-28"
+
+    # ---------- actions ----------
+
+    def run(self, **inputs: Any) -> ToolResult:
+        action = inputs.get("action")
+        handlers = {
+            "get_pr": self._get_pr,
+            "get_files": self._get_files,
+            "upsert_comment": self._upsert_comment,
+        }
+        handler = handlers.get(str(action))
+        if handler is None:
+            return self._fail(f"unknown github action {action!r}; valid: {sorted(handlers)}")
+        try:
+            output = handler(inputs)
+        except ValueError as exc:  # bad planned inputs
+            return self._fail(str(exc))
+        except GitHubError as exc:
+            return self._fail(f"github api error {exc.status}: {exc}")
+        except requests.RequestException as exc:
+            return self._fail(f"network error: {exc}")
+        return self._ok(output)
+
+    def _get_pr(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        self.require(inputs, "repo", "number")
+        repo, number = inputs["repo"], int(inputs["number"])
+        data = self._request("GET", f"/repos/{repo}/pulls/{number}")
+        return {
+            "repo": repo,
+            "number": number,
+            "title": data.get("title", ""),
+            "body": data.get("body", "") or "",
+            "state": data.get("state", ""),
+            "head_sha": data.get("head", {}).get("sha", ""),
+            "head_ref": data.get("head", {}).get("ref", ""),
+            "base_ref": data.get("base", {}).get("ref", ""),
+            "author": data.get("user", {}).get("login", ""),
+            "draft": data.get("draft", False),
+            "url": data.get("html_url", ""),
+        }
+
+    def _get_files(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        self.require(inputs, "repo", "number")
+        repo, number = inputs["repo"], int(inputs["number"])
+        max_lines = int(inputs.get("max_diff_lines", DEFAULT_MAX_DIFF_LINES))
+        files: list[dict[str, Any]] = []
+        page = 1
+        while True:  # paginate 100/page until GitHub stops giving files
+            batch = self._request(
+                "GET", f"/repos/{repo}/pulls/{number}/files", params={"page": page, "per_page": 100}
+            )
+            if not batch:
+                break
+            for item in batch:
+                files.append(
+                    {
+                        "filename": item.get("filename", ""),
+                        "status": item.get("status", ""),
+                        "additions": item.get("additions", 0),
+                        "deletions": item.get("deletions", 0),
+                        "patch": self._truncate_patch(item.get("patch", ""), max_lines),
+                    }
+                )
+            if len(batch) < 100:
+                break
+            page += 1
+        reviewable = [f for f in files if f["patch"]]
+        return {
+            "repo": repo,
+            "number": number,
+            "file_count": len(files),
+            "reviewable_count": len(reviewable),
+            "files": files,
+        }
+
+    def _upsert_comment(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        self.require(inputs, "repo", "number", "body", "run_id", "head_sha")
+        repo, number = inputs["repo"], int(inputs["number"])
+        body, run_id, head_sha = inputs["body"], inputs["run_id"], inputs["head_sha"]
+        if not self._token:
+            raise GitHubError(401, "GITHUB_TOKEN required to post or update comments")
+        marker = self.marker(run_id, head_sha)
+        if marker not in body:
+            body = f"{body}\n\n{marker}"  # always embed, so the next run can find us
+        existing_id = self._find_comment(repo, number, marker)
+        if existing_id is not None:
+            self._request("PATCH", f"/repos/{repo}/issues/comments/{existing_id}", json={"body": body})
+            return {"action": "updated", "comment_id": existing_id}
+        data = self._request(
+            "POST", f"/repos/{repo}/issues/{number}/comments", json={"body": body}
+        )
+        return {"action": "created", "comment_id": data.get("id"), "url": data.get("html_url", "")}
+
+    # ---------- internals ----------
+
+    @staticmethod
+    def marker(run_id: str, head_sha: str) -> str:
+        """Hidden marker identifying Patchter's sticky comment for one run+SHA."""
+        return f"{MARKER_PREFIX} run={run_id} sha={head_sha} -->"
+
+    def _find_comment(self, repo: str, number: int, marker: str) -> int | None:
+        """Find our own sticky comment by marker, so we PATCH instead of POST."""
+        page = 1
+        while True:
+            batch = self._request(
+                "GET",
+                f"/repos/{repo}/issues/{number}/comments",
+                params={"page": page, "per_page": 100},
+            )
+            if not batch:
+                return None
+            for comment in batch:
+                if marker in (comment.get("body") or ""):
+                    return comment.get("id")
+            if len(batch) < 100:
+                return None
+            page += 1
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        headers = kwargs.pop("headers", {})
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        response = self._session.request(
+            method,
+            f"{API_ROOT}{path}",
+            headers=headers,
+            timeout=self._timeout,
+            **kwargs,
+        )
+        if response.status_code >= 400:
+            raise GitHubError(
+                response.status_code,
+                f"{method} {path} -> {response.text[:200]}",
+            )
+        if response.status_code == 204 or not response.content:
+            return {}
+        return response.json()
+
+    @staticmethod
+    def _truncate_patch(patch: str, max_lines: int) -> str:
+        if not patch:
+            return ""
+        lines = patch.splitlines()
+        if len(lines) <= max_lines:
+            return patch
+        kept = lines[:max_lines]
+        kept.append(f"... [patchter] truncated {len(lines) - max_lines} more lines ...")
+        return "\n".join(kept)
+
+    # ---------- ToolResult helpers ----------
+
+    def _ok(self, output: dict[str, Any]) -> ToolResult:
+        return ToolResult(tool=self.name, ok=True, output=output)
+
+    def _fail(self, error: str) -> ToolResult:
+        return ToolResult(tool=self.name, ok=False, error=error)
