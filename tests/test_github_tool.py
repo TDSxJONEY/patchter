@@ -1,4 +1,6 @@
 """Tests for the GitHub tool — fully offline via requests-mock."""
+import base64
+
 import requests_mock as rm
 
 from patchter.tools.github import GitHubTool
@@ -135,6 +137,75 @@ def test_upsert_without_token_is_actionable_failure():
     )
     assert not result.ok
     assert "GITHUB_TOKEN" in result.error
+
+
+# ---------- denylist ----------
+
+
+def test_deny_reason_matches_globs_and_directories():
+    from patchter.tools.github import deny_reason
+
+    assert deny_reason("assets/logo.png") is not None
+    assert deny_reason("poetry.lock") is not None
+    assert deny_reason("node_modules/left-pad/index.js") is not None
+    assert deny_reason("vendor/lib/x.py") is not None
+    assert deny_reason("dist/app.min.js") is not None
+    assert deny_reason("node_modules_helper/x.py") is None  # not the same dir
+    assert deny_reason("app/main.py") is None
+
+
+def test_get_files_excludes_denied_paths(requests_mock: rm.Mocker):
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7/files",
+        json=[
+            {"filename": "app.py", "status": "modified", "additions": 1,
+             "deletions": 0, "patch": "@@ x"},
+            {"filename": "poetry.lock", "status": "modified", "additions": 5,
+             "deletions": 5, "patch": "@@ y"},
+            {"filename": "assets/logo.png", "status": "modified", "additions": 0,
+             "deletions": 0, "patch": ""},
+        ],
+    )
+    result = GitHubTool(token="").run(action="get_files", repo="o/r", number=7)
+    assert result.ok
+    assert result.output["file_count"] == 3  # nothing hidden from the count
+    assert result.output["reviewable_count"] == 1
+    assert [f["filename"] for f in result.output["files"]] == ["app.py"]
+    reasons = {s["filename"]: s["reason"] for s in result.output["skipped_files"]}
+    assert "denied pattern" in reasons["poetry.lock"]
+    assert "denied pattern" in reasons["assets/logo.png"]
+
+
+def test_denylist_is_overridable_per_tool(requests_mock: rm.Mocker):
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/pulls/7/files",
+        json=[{"filename": "app.py", "status": "modified", "additions": 1,
+               "deletions": 0, "patch": "@@ x"}],
+    )
+    result = GitHubTool(token="", deny_globs=["*.py"]).run(
+        action="get_files", repo="o/r", number=7
+    )
+    assert result.ok
+    assert result.output["files"] == []
+    assert result.output["skipped_files"][0]["reason"] == "denied pattern *.py"
+
+
+def test_get_contents_skips_denied_explicit_paths(requests_mock: rm.Mocker):
+    requests_mock.get("https://api.github.com/repos/o/r/pulls/7", json=PR_JSON)
+    requests_mock.get(
+        "https://api.github.com/repos/o/r/contents/app.py",
+        json={"content": base64.b64encode(b"x = 1\n").decode(), "size": 6},
+    )
+    result = GitHubTool(token="t").run(
+        action="get_contents", repo="o/r", number=7,
+        paths=["app.py", "node_modules/pkg/index.js"],
+    )
+    assert result.ok
+    assert [c["filename"] for c in result.output["contents"]] == ["app.py"]
+    assert "denied directory" in result.output["skipped"][0]["reason"]
+    # 2 calls happened (get_pr + app.py content); the denied path was never requested
+    assert requests_mock.call_count == 2
+    assert not any("node_modules" in r.url for r in requests_mock.request_history)
 
 
 # ---------- get_contents: full files at PR head ----------

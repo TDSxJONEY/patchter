@@ -11,6 +11,8 @@ it in place. A reviewer's PR stays clean; the log stays complete.
 from __future__ import annotations
 
 import base64
+import fnmatch
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -23,6 +25,28 @@ API_ROOT = "https://api.github.com"
 MARKER_PREFIX = "<!-- patchter-review"  # hidden HTML comment, stabilises the sticky comment
 DEFAULT_TIMEOUT = 20
 DEFAULT_MAX_DIFF_LINES = 300
+
+# Files that burn context without earning review value: lockfiles, minified
+# bundles, fonts, images, and vendored/build output. Directories end with "/".
+DEFAULT_DENY_GLOBS: tuple = (
+    "*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
+    "Pipfile.lock", "go.sum", "*.min.js", "*.min.css", "*.map",
+    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.ico", "*.svg", "*.pdf",
+    "*.woff", "*.woff2", "*.ttf", "*.eot",
+    "node_modules/", "vendor/", "dist/", "build/", ".venv/", "__pycache__/",
+)
+
+
+def deny_reason(path: str, globs: Sequence[str] = DEFAULT_DENY_GLOBS) -> str | None:
+    """Why this path is excluded from review, or None if it's reviewable."""
+    for pattern in globs:
+        if pattern.endswith("/"):
+            directory = pattern[:-1]
+            if path == directory or path.startswith(pattern):
+                return f"denied directory {pattern}"
+        elif fnmatch.fnmatch(path, pattern):
+            return f"denied pattern {pattern}"
+    return None
 
 
 class GitHubError(Exception):
@@ -41,9 +65,16 @@ class GitHubTool(Tool):
         "get_files, get_contents, upsert_comment."
     )
 
-    def __init__(self, token: str = "", timeout: int = DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        token: str = "",
+        timeout: int = DEFAULT_TIMEOUT,
+        deny_globs: Sequence[str] = DEFAULT_DENY_GLOBS,
+    ) -> None:
         self._token = token
         self._timeout = timeout
+        self._deny_globs = tuple(deny_globs)
+        self.last_rate_limit: dict[str, Any] = {}  # traced by the executor
         self._session = requests.Session()
         self._session.headers["Accept"] = "application/vnd.github+json"
         self._session.headers["X-GitHub-Api-Version"] = "2022-11-28"
@@ -94,6 +125,7 @@ class GitHubTool(Tool):
         repo, number = inputs["repo"], int(inputs["number"])
         max_lines = int(inputs.get("max_diff_lines", DEFAULT_MAX_DIFF_LINES))
         files: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
         page = 1
         while True:  # paginate 100/page until GitHub stops giving files
             batch = self._request(
@@ -102,9 +134,14 @@ class GitHubTool(Tool):
             if not batch:
                 break
             for item in batch:
+                filename = item.get("filename", "")
+                reason = deny_reason(filename, self._deny_globs)
+                if reason:
+                    skipped.append({"filename": filename, "reason": reason})
+                    continue  # denylisted: never even fetch its patch
                 files.append(
                     {
-                        "filename": item.get("filename", ""),
+                        "filename": filename,
                         "status": item.get("status", ""),
                         "additions": item.get("additions", 0),
                         "deletions": item.get("deletions", 0),
@@ -118,9 +155,10 @@ class GitHubTool(Tool):
         return {
             "repo": repo,
             "number": number,
-            "file_count": len(files),
+            "file_count": len(files) + len(skipped),
             "reviewable_count": len(reviewable),
             "files": files,
+            "skipped_files": skipped,
         }
 
     def _get_contents(self, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -142,14 +180,19 @@ class GitHubTool(Tool):
 
         wanted = inputs.get("paths")
         if wanted:
-            paths = list(wanted)
+            paths = [p for p in list(wanted)]
         else:
             files = self._get_files({"repo": repo, "number": number})
+            # get_files already applied the denylist; only reviewable ones remain
             paths = [f["filename"] for f in files.get("files", [])]
 
         contents: list[dict[str, Any]] = []
         skipped: list[dict[str, str]] = []
         for path in paths[:max_files]:
+            reason = deny_reason(path, self._deny_globs)
+            if reason:
+                skipped.append({"filename": path, "reason": reason})
+                continue
             quoted = quote(path, safe="/")
             try:
                 item = self._request(
