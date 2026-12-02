@@ -1,0 +1,362 @@
+{
+  "run_id": "1e95b388",
+  "repo": "TDSxJONEY/pr-playground",
+  "pr_number": 1,
+  "goal": "demo: add intentionally flawed sample code for patchter review",
+  "status": "success",
+  "plan": {
+    "goal": "demo: add intentionally flawed sample code for patchter review",
+    "rationale": "First gather PR metadata and changed files, then fetch full file contents for thorough static analysis of the intentionally flawed sample code.",
+    "steps": [
+      {
+        "description": "Fetch PR metadata to understand the change context",
+        "tool": "github",
+        "inputs": {
+          "action": "get_pr",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "PR object with title, body, base/head refs, and merge state",
+        "max_attempts": 2
+      },
+      {
+        "description": "List all files changed in this PR",
+        "tool": "github",
+        "inputs": {
+          "action": "get_files",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "Array of file objects with filename, status, additions, deletions, and patch",
+        "max_attempts": 2
+      },
+      {
+        "description": "Retrieve full contents of each changed file for analysis",
+        "tool": "github",
+        "inputs": {
+          "action": "get_contents",
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1
+        },
+        "expected": "Map of filename to full file content (not just diff)",
+        "max_attempts": 2
+      },
+      {
+        "description": "Run static analysis on the fetched files to detect flaws",
+        "tool": "code_exec",
+        "inputs": {
+          "action": "analyze_files"
+        },
+        "expected": "Analysis results including AST issues, style violations, complexity metrics, and security findings",
+        "max_attempts": 2
+      }
+    ]
+  },
+  "steps": [
+    {
+      "description": "Fetch PR metadata to understand the change context",
+      "tool": "github",
+      "inputs": {
+        "action": "get_pr",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "title": "demo: add intentionally flawed sample code for patchter review",
+          "body": "Exercises the agent's detection paths (eval, bare except, mutable default, swallowed exception, TODOs) and the denylist; README documents the intended review flow so the demo is reproducible.",
+          "state": "open",
+          "head_sha": "f6cef2df0cc02d40fe98a0b20439a53982b91a3b",
+          "head_ref": "patchter-demo/buggy-pr",
+          "base_ref": "main",
+          "author": "TDSxJONEY",
+          "draft": false,
+          "url": "https://github.com/TDSxJONEY/pr-playground/pull/1"
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "List all files changed in this PR",
+      "tool": "github",
+      "inputs": {
+        "action": "get_files",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "file_count": 4,
+          "reviewable_count": 4,
+          "files": [
+            {
+              "filename": ".github/workflows/pr-review.yml",
+              "status": "added",
+              "additions": 125,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,125 @@\n+name: Patchter PR Review\n+\n+# Pattern A: this workflow lives in the repo it reviews and is fully\n+# self-contained. The agent engine (TDSxJONEY/patchter) is cloned at run time,\n+# so the bot's behaviour is versioned separately from the workflow.\n+\n+on:\n+  pull_request:\n+    types: [opened, synchronize, reopened]\n+  issue_comment:\n+    types: [created]\n+  workflow_dispatch:\n+    inputs:\n+      pr:\n+        description: \"Pull request to review (owner/repo#123 or URL)\"\n+        required: true\n+        default: TDSxJONEY/pr-playground#1\n+      goal:\n+        description: \"Review goal in natural language\"\n+        required: false\n+      inject_failure:\n+        description: \"Deterministically inject a failure to demo recovery\"\n+        required: false\n+        type: choice\n+        options: [\"\", \"llm_429\", \"github_timeout\"]\n+        default: \"\"\n+\n+# Injection safety: every event-controlled value (PR title, comment body,\n+# dispatch inputs) is passed to shells through env: — NEVER ${{ }} inside\n+# run:, where a crafted comment body would be executed as shell code.\n+env:\n+  EVENT_NAME: ${{ github.event_name }}\n+  PR_URL: ${{ github.event.pull_request.html_url }}\n+  PR_TITLE: ${{ github.event.pull_request.title }}\n+  ISSUE_NUMBER: ${{ github.event.issue.number }}\n+  COMMENT_BODY: ${{ github.event.comment.body }}\n+  INPUT_PR: ${{ inputs.pr }}\n+  INPUT_GOAL: ${{ inputs.goal }}\n+  INPUT_INJECT: ${{ inputs.inject_failure }}\n+\n+jobs:\n+  prepare:\n+    name: Resolve review target (injection-safe)\n+    runs-on: ubuntu-latest\n+    # issue_comment only fires on a real PR thread, from a human, that asks\n+    # for Patchter by name — bots (incl. our own comment) never retrigger.\n+    if: >-\n+      github.event_name == 'pull_request' ||\n+      github.event_name == 'workflow_dispatch' ||\n+      (github.event_name == 'issue_comment' &&\n+       github.event.comment.user.type != 'Bot' &&\n+       github.event.issue.pull_request &&\n+       contains(github.event.comment.body, '@patchter'))\n+    outputs:\n+      pr_ref: ${{ steps.resolve.outputs.pr_ref }}\n+      goal: ${{ steps.resolve.outputs.goal }}\n+      inject: ${{ steps.resolve.outputs.inject }}\n+    steps:\n+      - id: resolve\n+        shell: bash\n+        run: |\n+          case \"$EVENT_NAME\" in\n+            pull_request)\n+              echo \"pr_ref=$PR_URL\" >> \"$GITHUB_OUTPUT\"\n+              echo \"goal=$PR_TITLE\" >> \"$GITHUB_OUTPUT\"\n+              ;;\n+            issue_comment)\n+              echo \"pr_ref=https://github.com/$GITHUB_REPOSITORY/pull/$ISSUE_NUMBER\" >> \"$GITHUB_OUTPUT\"\n+              # whatever remains after stripping the mention IS the goal\n+              goal=\"${COMMENT_BODY//@patchter/}\"\n+              echo \"goal=$(echo \"$goal\" | xargs)\" >> \"$GITHUB_OUTPUT\"\n+              ;;\n+            workflow_dispatch)\n+              echo \"pr_ref=$INPUT_PR\" >> \"$GITHUB_OUTPUT\"\n+              echo \"goal=$INPUT_GOAL\" >> \"$GITHUB_OUTPUT\"\n+              echo \"inject=$INPUT_INJECT\" >> \"$GITHUB_OUTPUT\"\n+              ;;\n+          esac\n+\n+  review:\n+    name: Run Patchter review\n+    needs: prepare\n+    if: needs.prepare.outputs.pr_ref != ''\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 10\n+    permissions:\n+      contents: read        # clone the engine + read PR contents\n+      pull-requests: write  # read PR data AND update our sticky comment\n+      issues: write         # PR comments live on the Issues API\n+    concurrency:\n+      group: patchter-review-${{ github.event.pull_request.number || github.event.issue.number }}\n+      cancel-in-progress: false\n+    steps:\n+      - uses: actions/setup-python@v5\n+        with:\n+          python-version: \"3.11\"\n+\n+      - name: Install the Patchter engine\n+        run: |\n+          git clone --depth 1 https://github.com/TDSxJONEY/patchter.git engine\n+          python -m pip install -e \"engine[tools]\"\n+\n+      - name: Review the pull request\n+        env:\n+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}\n+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}\n+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n+          PR_REF: ${{ needs.prepare.outputs.pr_ref }}\n+          GOAL: ${{ needs.prepare.outputs.goal }}\n+          INJECT: ${{ needs.prepare.outputs.inject }}\n+        run: |\n+          # bash array assembly: an empty --goal/--inject-failure would crash\n+          # argparse (choices validation), so flags are added only when set.\n+          args=(--pr \"$PR_REF\" --out out)\n+          [ -n \"$GOAL\" ] && args+=(--goal \"$GOAL\")\n+          [ -n \"$INJECT\" ] && args+=(--inject-failure \"$INJECT\")\n+          python -m patchter review \"${args[@]}\"\n+\n+      - name: Upload review artifacts\n+        if: always()\n+        uses: actions/upload-artifact@v4\n+        with:\n+          name: patchter-review-${{ github.run_id }}\n+          path: out/\n+          if-no-files-found: warn\n\\ No newline at end of file"
+            },
+            {
+              "filename": "README.md",
+              "status": "added",
+              "additions": 29,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,29 @@\n+# pr-playground\n+\n+Demo target repository for **Patchter** (https://github.com/TDSxJONEY/patchter),\n+the autonomous PR-review agent.\n+\n+## What this repo is for\n+\n+Patchter is verified against real pull requests opened here. The branch\n+`patchter-demo/buggy-pr` contains deliberately flawed sample code (`app/calc.py`,\n+`app/report.py`) exercising the agent's detection paths:\n+\n+- `eval()` on dynamic input (security)\n+- bare `except:` (maintainability)\n+- mutable default argument (correctness)\n+- silently swallowed exception (maintainability)\n+- TODO/FIXME markers (maintainability)\n+- lockfile/asset files (denylist handling)\n+\n+## Normal flow\n+\n+1. Push a branch and open a pull request against `main`.\n+2. Patchter reviews it: plan -> fetch PR -> fetch contents -> static analysis -> synthesis.\n+3. The review lands as a single sticky comment on the PR; `report.json` /\n+   `report.md` / `trace.jsonl` are attached as Actions artifacts.\n+\n+## Local-only notes\n+\n+Never put API keys in this repository. Keys live in the engine repository's\n+local gitignored `.env` and in repository secrets for Actions runs.\n\\ No newline at end of file"
+            },
+            {
+              "filename": "app/calc.py",
+              "status": "added",
+              "additions": 35,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,35 @@\n+\"\"\"Tiny calculator used by the playground demo.\n+\n+This file intentionally contains the kinds of issues Patchter should catch:\n+eval on dynamic input, a bare except, a mutable default argument, a silently\n+swallowed exception, and a TODO marker.\n+\"\"\"\n+\n+\n+def compute(expression, history=[]):\n+    \"\"\"Evaluate a simple arithmetic expression.\n+\n+    TODO(security): replace the eval with a real parser before release.\n+    \"\"\"\n+    try:\n+        result = eval(expression)\n+        history.append(result)\n+        return result\n+    except:\n+        pass  # errors are reported by the caller\n+\n+\n+def divide(a, b):\n+    try:\n+        return a / b\n+    except ZeroDivisionError:\n+        return None\n+\n+\n+def average(numbers):\n+    if not numbers:\n+        raise ValueError(\"cannot average an empty list\")\n+    total = 0\n+    for number in numbers:\n+        total += number\n+    return total / len(numbers)\n\\ No newline at end of file"
+            },
+            {
+              "filename": "app/report.py",
+              "status": "added",
+              "additions": 25,
+              "deletions": 0,
+              "patch": "@@ -0,0 +1,25 @@\n+\"\"\"Report formatting helpers for the playground demo.\"\"\"\n+\n+\n+def format_line(label, value, width=80):\n+    padded = label.ljust(width - len(str(value)) - 3, \".\")\n+    return f\"{padded} {value}\"\n+\n+\n+def table(rows):\n+    lines = []\n+    for row in rows:\n+        lines.append(format_line(row[0], row[1]))\n+    return \"\\n\".join(lines)\n+\n+\n+def summarize(numbers):\n+    # TODO: support percentiles once the stats module lands\n+    if not numbers:\n+        return {\"count\": 0}\n+    return {\n+        \"count\": len(numbers),\n+        \"min\": min(numbers),\n+        \"max\": max(numbers),\n+        \"mean\": sum(numbers) / len(numbers),\n+    }\n\\ No newline at end of file"
+            }
+          ],
+          "skipped_files": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "Retrieve full contents of each changed file for analysis",
+      "tool": "github",
+      "inputs": {
+        "action": "get_contents",
+        "repo": "TDSxJONEY/pr-playground",
+        "number": 1
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "github",
+        "ok": true,
+        "output": {
+          "repo": "TDSxJONEY/pr-playground",
+          "number": 1,
+          "head_sha": "f6cef2df0cc02d40fe98a0b20439a53982b91a3b",
+          "contents": [
+            {
+              "filename": ".github/workflows/pr-review.yml",
+              "content": "name: Patchter PR Review\n\n# Pattern A: this workflow lives in the repo it reviews and is fully\n# self-contained. The agent engine (TDSxJONEY/patchter) is cloned at run time,\n# so the bot's behaviour is versioned separately from the workflow.\n\non:\n  pull_request:\n    types: [opened, synchronize, reopened]\n  issue_comment:\n    types: [created]\n  workflow_dispatch:\n    inputs:\n      pr:\n        description: \"Pull request to review (owner/repo#123 or URL)\"\n        required: true\n        default: TDSxJONEY/pr-playground#1\n      goal:\n        description: \"Review goal in natural language\"\n        required: false\n      inject_failure:\n        description: \"Deterministically inject a failure to demo recovery\"\n        required: false\n        type: choice\n        options: [\"\", \"llm_429\", \"github_timeout\"]\n        default: \"\"\n\n# Injection safety: every event-controlled value (PR title, comment body,\n# dispatch inputs) is passed to shells through env: — NEVER ${{ }} inside\n# run:, where a crafted comment body would be executed as shell code.\nenv:\n  EVENT_NAME: ${{ github.event_name }}\n  PR_URL: ${{ github.event.pull_request.html_url }}\n  PR_TITLE: ${{ github.event.pull_request.title }}\n  ISSUE_NUMBER: ${{ github.event.issue.number }}\n  COMMENT_BODY: ${{ github.event.comment.body }}\n  INPUT_PR: ${{ inputs.pr }}\n  INPUT_GOAL: ${{ inputs.goal }}\n  INPUT_INJECT: ${{ inputs.inject_failure }}\n\njobs:\n  prepare:\n    name: Resolve review target (injection-safe)\n    runs-on: ubuntu-latest\n    # issue_comment only fires on a real PR thread, from a human, that asks\n    # for Patchter by name — bots (incl. our own comment) never retrigger.\n    if: >-\n      github.event_name == 'pull_request' ||\n      github.event_name == 'workflow_dispatch' ||\n      (github.event_name == 'issue_comment' &&\n       github.event.comment.user.type != 'Bot' &&\n       github.event.issue.pull_request &&\n       contains(github.event.comment.body, '@patchter'))\n    outputs:\n      pr_ref: ${{ steps.resolve.outputs.pr_ref }}\n      goal: ${{ steps.resolve.outputs.goal }}\n      inject: ${{ steps.resolve.outputs.inject }}\n    steps:\n      - id: resolve\n        shell: bash\n        run: |\n          case \"$EVENT_NAME\" in\n            pull_request)\n              echo \"pr_ref=$PR_URL\" >> \"$GITHUB_OUTPUT\"\n              echo \"goal=$PR_TITLE\" >> \"$GITHUB_OUTPUT\"\n              ;;\n            issue_comment)\n              echo \"pr_ref=https://github.com/$GITHUB_REPOSITORY/pull/$ISSUE_NUMBER\" >> \"$GITHUB_OUTPUT\"\n              # whatever remains after stripping the mention IS the goal\n              goal=\"${COMMENT_BODY//@patchter/}\"\n              echo \"goal=$(echo \"$goal\" | xargs)\" >> \"$GITHUB_OUTPUT\"\n              ;;\n            workflow_dispatch)\n              echo \"pr_ref=$INPUT_PR\" >> \"$GITHUB_OUTPUT\"\n              echo \"goal=$INPUT_GOAL\" >> \"$GITHUB_OUTPUT\"\n              echo \"inject=$INPUT_INJECT\" >> \"$GITHUB_OUTPUT\"\n              ;;\n          esac\n\n  review:\n    name: Run Patchter review\n    needs: prepare\n    if: needs.prepare.outputs.pr_ref != ''\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read        # clone the engine + read PR contents\n      pull-requests: write  # read PR data AND update our sticky comment\n      issues: write         # PR comments live on the Issues API\n    concurrency:\n      group: patchter-review-${{ github.event.pull_request.number || github.event.issue.number }}\n      cancel-in-progress: false\n    steps:\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.11\"\n\n      - name: Install the Patchter engine\n        run: |\n          git clone --depth 1 https://github.com/TDSxJONEY/patchter.git engine\n          python -m pip install -e \"engine[tools]\"\n\n      - name: Review the pull request\n        env:\n          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}\n          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}\n          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          PR_REF: ${{ needs.prepare.outputs.pr_ref }}\n          GOAL: ${{ needs.prepare.outputs.goal }}\n          INJECT: ${{ needs.prepare.outputs.inject }}\n        run: |\n          # bash array assembly: an empty --goal/--inject-failure would crash\n          # argparse (choices validation), so flags are added only when set.\n          args=(--pr \"$PR_REF\" --out out)\n          [ -n \"$GOAL\" ] && args+=(--goal \"$GOAL\")\n          [ -n \"$INJECT\" ] && args+=(--inject-failure \"$INJECT\")\n          python -m patchter review \"${args[@]}\"\n\n      - name: Upload review artifacts\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: patchter-review-${{ github.run_id }}\n          path: out/\n          if-no-files-found: warn"
+            },
+            {
+              "filename": "README.md",
+              "content": "# pr-playground\n\nDemo target repository for **Patchter** (https://github.com/TDSxJONEY/patchter),\nthe autonomous PR-review agent.\n\n## What this repo is for\n\nPatchter is verified against real pull requests opened here. The branch\n`patchter-demo/buggy-pr` contains deliberately flawed sample code (`app/calc.py`,\n`app/report.py`) exercising the agent's detection paths:\n\n- `eval()` on dynamic input (security)\n- bare `except:` (maintainability)\n- mutable default argument (correctness)\n- silently swallowed exception (maintainability)\n- TODO/FIXME markers (maintainability)\n- lockfile/asset files (denylist handling)\n\n## Normal flow\n\n1. Push a branch and open a pull request against `main`.\n2. Patchter reviews it: plan -> fetch PR -> fetch contents -> static analysis -> synthesis.\n3. The review lands as a single sticky comment on the PR; `report.json` /\n   `report.md` / `trace.jsonl` are attached as Actions artifacts.\n\n## Local-only notes\n\nNever put API keys in this repository. Keys live in the engine repository's\nlocal gitignored `.env` and in repository secrets for Actions runs."
+            },
+            {
+              "filename": "app/calc.py",
+              "content": "\"\"\"Tiny calculator used by the playground demo.\n\nThis file intentionally contains the kinds of issues Patchter should catch:\neval on dynamic input, a bare except, a mutable default argument, a silently\nswallowed exception, and a TODO marker.\n\"\"\"\n\n\ndef compute(expression, history=[]):\n    \"\"\"Evaluate a simple arithmetic expression.\n\n    TODO(security): replace the eval with a real parser before release.\n    \"\"\"\n    try:\n        result = eval(expression)\n        history.append(result)\n        return result\n    except:\n        pass  # errors are reported by the caller\n\n\ndef divide(a, b):\n    try:\n        return a / b\n    except ZeroDivisionError:\n        return None\n\n\ndef average(numbers):\n    if not numbers:\n        raise ValueError(\"cannot average an empty list\")\n    total = 0\n    for number in numbers:\n        total += number\n    return total / len(numbers)"
+            },
+            {
+              "filename": "app/report.py",
+              "content": "\"\"\"Report formatting helpers for the playground demo.\"\"\"\n\n\ndef format_line(label, value, width=80):\n    padded = label.ljust(width - len(str(value)) - 3, \".\")\n    return f\"{padded} {value}\"\n\n\ndef table(rows):\n    lines = []\n    for row in rows:\n        lines.append(format_line(row[0], row[1]))\n    return \"\\n\".join(lines)\n\n\ndef summarize(numbers):\n    # TODO: support percentiles once the stats module lands\n    if not numbers:\n        return {\"count\": 0}\n    return {\n        \"count\": len(numbers),\n        \"min\": min(numbers),\n        \"max\": max(numbers),\n        \"mean\": sum(numbers) / len(numbers),\n    }"
+            }
+          ],
+          "skipped": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    },
+    {
+      "description": "Run static analysis on the fetched files to detect flaws",
+      "tool": "code_exec",
+      "inputs": {
+        "action": "analyze_files"
+      },
+      "status": "completed",
+      "attempts": 1,
+      "error": null,
+      "result": {
+        "tool": "code_exec",
+        "ok": true,
+        "output": {
+          "files_analyzed": 4,
+          "analyzers_run": [
+            "builtin"
+          ],
+          "findings": [
+            {
+              "file": "README.md",
+              "line": 16,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "1 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [16]"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 9,
+              "severity": "low",
+              "category": "correctness",
+              "message": "mutable default argument in compute()",
+              "suggested_fix": "Default to None and create the value inside the function.",
+              "evidence": "def compute(...=<mutable>)"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 18,
+              "severity": "medium",
+              "category": "maintainability",
+              "message": "bare 'except:' catches everything incl. KeyboardInterrupt",
+              "suggested_fix": "Catch a specific exception (e.g. except ValueError).",
+              "evidence": "except: without exception type"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 15,
+              "severity": "high",
+              "category": "security",
+              "message": "use of eval() on dynamically built strings",
+              "suggested_fix": "Avoid eval/exec; use ast.literal_eval for data parsing or an explicit dispatch table.",
+              "evidence": "eval(...) at line 15"
+            },
+            {
+              "file": "app/calc.py",
+              "line": 5,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "2 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [5, 12]"
+            },
+            {
+              "file": "app/report.py",
+              "line": 17,
+              "severity": "info",
+              "category": "maintainability",
+              "message": "1 TODO/FIXME marker(s) in this file",
+              "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+              "evidence": "lines: [17]"
+            }
+          ],
+          "notes": []
+        },
+        "error": null,
+        "attempts": 1,
+        "duration_ms": 0
+      }
+    }
+  ],
+  "findings": [
+    {
+      "file": "README.md",
+      "line": 16,
+      "severity": "medium",
+      "category": "correctness",
+      "message": "README states the demo exercises denylist handling with lockfile/asset files, but no lockfile or asset files are added in this PR.",
+      "suggested_fix": "Either add example lockfiles (e.g., package-lock.json, Cargo.lock) to the demo branch or update the README to remove the denylist claim.",
+      "evidence": "README lines 13-14: \"- lockfile/asset files (denylist handling)\" — no such files appear in the changed files list."
+    },
+    {
+      "file": ".github/workflows/pr-review.yml",
+      "line": 68,
+      "severity": "high",
+      "category": "security",
+      "message": "The workflow clones the Patchter engine from GitHub at runtime without pinning to a specific commit or tag, making it vulnerable to supply-chain attacks if the upstream repository is compromised.",
+      "suggested_fix": "Pin the clone to a known-good commit SHA or tag (e.g., `git clone --depth 1 --branch v1.2.3 https://github.com/TDSxJONEY/patchter.git engine`).",
+      "evidence": "Line 68: `git clone --depth 1 https://github.com/TDSxJONEY/patchter.git engine` — no refspec or commit hash."
+    },
+    {
+      "file": ".github/workflows/pr-review.yml",
+      "line": 48,
+      "severity": "low",
+      "category": "maintainability",
+      "message": "Concurrency is set to `cancel-in-progress: false`, so multiple workflow runs for the same PR (e.g., push + comment trigger) will execute simultaneously, potentially posting duplicate reviews or racing on the sticky comment.",
+      "suggested_fix": "Set `cancel-in-progress: true` to ensure only the latest review run proceeds, or implement a locking mechanism.",
+      "evidence": "Lines 48-50: `concurrency:\\n      group: patchter-review-${{ github.event.pull_request.number || github.event.issue.number }}\\n      cancel-in-progress: false`"
+    },
+    {
+      "file": "README.md",
+      "line": 16,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "1 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [16]"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 9,
+      "severity": "low",
+      "category": "correctness",
+      "message": "mutable default argument in compute()",
+      "suggested_fix": "Default to None and create the value inside the function.",
+      "evidence": "def compute(...=<mutable>)"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 18,
+      "severity": "medium",
+      "category": "maintainability",
+      "message": "bare 'except:' catches everything incl. KeyboardInterrupt",
+      "suggested_fix": "Catch a specific exception (e.g. except ValueError).",
+      "evidence": "except: without exception type"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 15,
+      "severity": "high",
+      "category": "security",
+      "message": "use of eval() on dynamically built strings",
+      "suggested_fix": "Avoid eval/exec; use ast.literal_eval for data parsing or an explicit dispatch table.",
+      "evidence": "eval(...) at line 15"
+    },
+    {
+      "file": "app/calc.py",
+      "line": 5,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "2 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [5, 12]"
+    },
+    {
+      "file": "app/report.py",
+      "line": 17,
+      "severity": "info",
+      "category": "maintainability",
+      "message": "1 TODO/FIXME marker(s) in this file",
+      "suggested_fix": "Track follow-ups as issues, or resolve before merge.",
+      "evidence": "lines: [17]"
+    }
+  ],
+  "failures": [],
+  "summary": "This PR successfully adds intentionally flawed sample code (eval, bare except, mutable default, swallowed exception, TODOs) to exercise Patchter's detection paths, and the static analyzer correctly flags all seeded issues. However, the README and PR description claim the demo also exercises denylist handling via lockfile/asset files, yet no such files are included. The GitHub Actions workflow introduces a supply-chain risk by cloning an unpinned external repository at runtime and may run concurrent reviews for the same PR due to `cancel-in-progress: false`.",
+  "usage": {
+    "calls": 3,
+    "prompt_tokens": 4346,
+    "completion_tokens": 4424,
+    "total_tokens": 8770
+  },
+  "started_at": "2026-12-02T13:30:54+00:00",
+  "finished_at": "2026-12-02T13:33:04+00:00",
+  "provider": "nvidia:nvidia/nemotron-3-ultra-550b-a55b"
+}
