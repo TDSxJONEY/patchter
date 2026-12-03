@@ -52,15 +52,59 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--quiet", action="store_true", help="suppress the pretty trace echo on stderr"
     )
+
+    ask = sub.add_parser("ask", help="Answer a question about a PR (posts a reply comment)")
+    ask.add_argument("--pr", required=True, help="owner/repo#123, or the PR URL")
+    ask.add_argument("--question", required=True, help="the reviewer's question text")
+    ask.add_argument("--out", default="out", help="output directory (default: out)")
+    ask.add_argument("--quiet", action="store_true")
+
+    diagram = sub.add_parser("diagram", help="Draw a Mermaid diagram of a PR (posts a reply)")
+    diagram.add_argument("--pr", required=True, help="owner/repo#123, or the PR URL")
+    diagram.add_argument("--out", default="out", help="output directory (default: out)")
+    diagram.add_argument("--quiet", action="store_true")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command != "review":
-        build_parser().print_help()
+    if args.command == "review":
+        return _run_review_command(args)
+    if args.command == "ask":
+        return _run_respond_command(args, mode="ask")
+    if args.command == "diagram":
+        return _run_respond_command(args, mode="diagram")
+    build_parser().print_help()
+    return EXIT_USAGE
+
+
+def _run_respond_command(args: argparse.Namespace, *, mode: str) -> int:
+    try:
+        settings = Settings.from_env()
+        settings.validate_for_use()
+    except ConfigError as exc:
+        print(f"patchter: configuration error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    return _run_review_command(args)
+
+    from patchter.responses import run_respond  # local import: keeps --help fast
+
+    try:
+        result = run_respond(
+            settings,
+            args.pr,
+            mode=mode,
+            question=getattr(args, "question", ""),
+            out_dir=Path(args.out),
+            echo_trace=not args.quiet,
+        )
+    except ConfigError as exc:
+        print(f"patchter: configuration error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    out_dir = Path(args.out)
+    print(f"\npatchter: {mode} {result.status} — {result.detail}")
+    print(f"  data:     {out_dir / 'report.json'}")
+    return EXIT_OK if result.status == "success" else EXIT_RUN_FAILED
 
 
 def _run_review_command(args: argparse.Namespace) -> int:

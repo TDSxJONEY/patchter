@@ -98,6 +98,7 @@ class GitHubTool(Tool):
             "get_files": self._get_files,
             "get_contents": self._get_contents,
             "upsert_comment": self._upsert_comment,
+            "post_comment": self._post_comment,
         }
         handler = handlers.get(str(action))
         if handler is None:
@@ -231,6 +232,24 @@ class GitHubTool(Tool):
             "head_sha": head_sha,
             "contents": contents,
             "skipped": skipped,
+        }
+
+    def _post_comment(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Post a plain reply comment — no marker, no upsert (used by @patchter
+        Q&A and diagram replies, which are per-interaction, not per-PR state)."""
+        self.require(inputs, "repo", "number", "body")
+        repo, number = inputs["repo"], int(inputs["number"])
+        if not self._token:
+            raise GitHubError(401, "GITHUB_TOKEN required to post comments")
+        data = self._request(
+            "POST",
+            f"/repos/{repo}/issues/{number}/comments",
+            json={"body": inputs["body"]},
+        )
+        return {
+            "action": "posted",
+            "comment_id": data.get("id"),
+            "url": data.get("html_url", ""),
         }
 
     def _upsert_comment(self, inputs: dict[str, Any]) -> dict[str, Any]:
