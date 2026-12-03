@@ -116,6 +116,17 @@ def run_respond(
         return RespondResult(status, detail, out_dir)
 
 
+def _reply_text(outcome: Any) -> str:
+    """The artifact this run posted to the PR thread, for the dashboard."""
+    answer = getattr(outcome, "answer", "") or ""
+    if answer:
+        return answer
+    mermaid = getattr(outcome, "mermaid", "") or ""
+    if mermaid:
+        return f"```mermaid\n{mermaid}\n```"
+    return getattr(outcome, "error", "") or "(no reply text)"
+
+
 def _latest_findings() -> list[dict[str, Any]]:
     """Prior findings come from the cloud's stored review (injected via the
     REVIEW_FINDINGS env in the manifest). Local runs answer from live PR data."""
