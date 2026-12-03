@@ -215,6 +215,8 @@ class RunReport:
     started_at: str = ""
     finished_at: str = ""
     provider: str = ""
+    changes: list[dict[str, Any]] = field(default_factory=list)  # file rows for the Changes table
+    file_summaries: dict[str, str] = field(default_factory=dict)  # per-file synthesis summaries
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -232,6 +234,8 @@ class RunReport:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "provider": self.provider,
+            "changes": self.changes,
+            "file_summaries": self.file_summaries,
         }
 
     def to_json(self) -> str:

@@ -136,6 +136,17 @@ def run_review(
             )
             report.findings = _merge_findings(synthesis.findings, analysis)
             report.summary = synthesis.summary
+            report.file_summaries = synthesis.file_summaries
+            report.changes = [
+                {
+                    "filename": f.get("filename", ""),
+                    "status": f.get("status", ""),
+                    "additions": f.get("additions", 0),
+                    "deletions": f.get("deletions", 0),
+                }
+                for f in files
+                if f.get("filename")
+            ]
 
             if post_comment:
                 _post_comment(registry, tracer, report, pr, run_repo=repo, number=number)

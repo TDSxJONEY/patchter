@@ -106,15 +106,57 @@ def test_synthesize_review_traces_llm_calls():
 
 def test_render_markdown_contains_all_sections():
     report = make_report()
+    report.changes = [
+        {"filename": "app.py", "status": "modified", "additions": 3, "deletions": 1}
+    ]
+    report.file_summaries = {"app.py": "fixes the login bug"}
     md = render_markdown(report)
-    assert "## " in md
-    assert "### Findings (1)" in md
+    # three-section structure (product format)
+    assert "## Walkthrough" in md
+    assert "## Changes" in md
+    assert "| File | Summary |" in md
+    assert "| `app.py` | fixes the login bug |" in md
+    assert "## Findings" in md
     assert "| 🔴 high | `app.py` | 12 | security |" in md
+    # interactive footer
+    assert "@patchter <question>" in md and "@patchter diagram" in md
+    assert "@patchter review` to re-run" in md
+    # file variant keeps the audit sections
     assert "### How this review happened" in md
     assert "❌ `code_exec` — Analyze (attempt 2)" in md
     assert "**Failures & recoveries**" in md
     assert "### Run metadata" in md
     assert "llm calls: 0" in md
+
+
+def test_render_markdown_comment_variant_is_three_sections_only():
+    report = make_report()
+    md = render_markdown(report, for_comment=True)
+    assert md.startswith("## ")
+    # the comment must NOT carry the internal trace sections
+    assert "### How this review happened" not in md
+    assert "### Run metadata" not in md
+    # ...but must end with the interactive footer
+    assert md.rstrip().endswith("_")
+    assert "@patchter" in md
+
+
+def test_changes_table_falls_back_to_mechanical_summary():
+    report = make_report()
+    report.changes = [
+        {"filename": "a.py", "status": "added", "additions": 10, "deletions": 0}
+    ]
+    report.file_summaries = {}  # synthesis gave nothing for this file
+    md = render_markdown(report)
+    assert "| `a.py` | added · +10 / −0 lines |" in md
+
+
+def test_parse_synthesis_extracts_file_summaries():
+    result = _parse_synthesis(
+        '{"summary": "s", "file_summaries": {"a.py": "adds a thing", "": "ignored"},'
+        ' "findings": []}'
+    )
+    assert result.file_summaries == {"a.py": "adds a thing"}
 
 
 def test_render_markdown_comment_variant_is_a_single_header():

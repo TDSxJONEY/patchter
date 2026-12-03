@@ -23,6 +23,7 @@ output, produce a JSON review:
 
 {
   "summary": "2-4 sentence executive summary of this PR's quality",
+  "file_summaries": {"path/to/file.py": "one line on what this file's change does"},
   "findings": [
     {
       "file": "path/within/repo",
@@ -41,6 +42,7 @@ Rules:
 API misuse, and mismatches with the PR description. Do NOT repeat mechanical lint/builtin \
 analyzer findings already provided below.
 - Every finding must cite evidence from the diff. No speculation.
+- file_summaries must cover EVERY changed file, one short line each, plain language.
 - If the PR looks good, return an empty findings list and say so in the summary.
 - Output JSON only.
 """
@@ -52,12 +54,18 @@ STATUS_ICONS = {
     "plan-only": "🧭",
 }
 
+INTERACTIVE_FOOTER = (
+    "Tip: Comment `@patchter <question>` to ask about any finding, "
+    "`@patchter diagram` for a Mermaid flow diagram, or `@patchter review` to re-run."
+)
+
 
 @dataclass
 class SynthesisResult:
     summary: str = ""
     findings: list[Finding] = field(default_factory=list)
     invalid_entries: int = 0
+    file_summaries: dict[str, str] = field(default_factory=dict)
 
 
 def synthesize_review(
@@ -98,13 +106,26 @@ def _parse_synthesis(raw_text: str) -> SynthesisResult:
             findings.append(Finding.from_dict(item))
         except (ValueError, TypeError):
             invalid += 1  # a malformed finding shouldn't kill the whole report
+    file_summaries = {
+        str(key): str(value)
+        for key, value in (data.get("file_summaries") or {}).items()
+        if key and value
+    }
     return SynthesisResult(
-        summary=str(data.get("summary", "")), findings=findings, invalid_entries=invalid
+        summary=str(data.get("summary", "")),
+        findings=findings,
+        invalid_entries=invalid,
+        file_summaries=file_summaries,
     )
 
 
 def render_markdown(report: RunReport, *, for_comment: bool = False) -> str:
-    """Human-readable report: summary, findings table, execution trace."""
+    """Human-readable report: Walkthrough / Changes / Findings (+ trace sections).
+
+    The PR-comment variant is the product surface (three clean sections + the
+    interactive tip footer); the file variant keeps the fuller execution trace
+    and run metadata for auditors.
+    """
     icon = STATUS_ICONS.get(report.status.value, "❓")
     lines: list[str] = []
     if for_comment:
@@ -116,11 +137,29 @@ def render_markdown(report: RunReport, *, for_comment: bool = False) -> str:
         lines.append("")
         lines.append(f"**Target:** {report.repo}#{report.pr_number}")
     lines.append("")
+
+    # ---- 1. walkthrough ----
+    lines.append("## Walkthrough")
+    lines.append("")
     lines.append(report.summary or "_No summary produced._")
     lines.append("")
 
-    # ---- findings ----
-    lines.append(f"### Findings ({len(report.findings)})")
+    # ---- 2. changes ----
+    lines.append("## Changes")
+    lines.append("")
+    if report.changes:
+        lines.append("| File | Summary |")
+        lines.append("|---|---|")
+        for change in report.changes:
+            filename = str(change.get("filename", "?"))
+            summary = report.file_summaries.get(filename) or _mechanical_summary(change)
+            lines.append(f"| `{filename}` | {_cell(summary)} |")
+    else:
+        lines.append("_No changed files reported._")
+    lines.append("")
+
+    # ---- 3. findings ----
+    lines.append("## Findings")
     lines.append("")
     if report.findings:
         lines.append("| Severity | File | Line | Category | Issue | Suggested fix |")
@@ -138,7 +177,12 @@ def render_markdown(report: RunReport, *, for_comment: bool = False) -> str:
         lines.append("No findings. 🎉")
     lines.append("")
 
-    # ---- execution trace ----
+    if for_comment:
+        # product surface ends here; the footer is the whole UX loop
+        lines.append(f"_{INTERACTIVE_FOOTER}_")
+        return "\n".join(lines)
+
+    # ---- execution trace (file variant only) ----
     lines.append("### How this review happened")
     lines.append("")
     if report.plan is not None:
@@ -171,7 +215,17 @@ def render_markdown(report: RunReport, *, for_comment: bool = False) -> str:
         f"(prompt {usage.prompt_tokens} / completion {usage.completion_tokens})"
     )
     lines.append(f"- started: {report.started_at} · finished: {report.finished_at}")
+    lines.append("")
+    lines.append(f"_{INTERACTIVE_FOOTER}_")
     return "\n".join(lines)
+
+
+def _mechanical_summary(change: dict[str, Any]) -> str:
+    """Fallback per-file summary when synthesis gave none."""
+    status = str(change.get("status", "modified"))
+    additions = change.get("additions", 0)
+    deletions = change.get("deletions", 0)
+    return f"{status} · +{additions} / −{deletions} lines"
 
 
 def write_outputs(out_dir: Path, report: RunReport, body_md: str) -> dict[str, Path]:
