@@ -77,6 +77,13 @@ def _as_float(env: Mapping[str, str], name: str, default: float) -> float:
         raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
 
 
+def _as_list(env: Mapping[str, str], name: str) -> tuple:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return ()
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 @dataclass(frozen=True)
 class ProviderSpec:
     """A fully resolved LLM endpoint: where to call, with which key and model."""
@@ -100,6 +107,10 @@ class Settings:
     llm_max_retries: int
     llm_backoff_base_seconds: float
     llm_timeout_seconds: float
+    strictness: str
+    ignore_paths: tuple
+    deny_extra: tuple
+    custom_instructions: str
     max_steps: int
     max_llm_calls: int
     max_diff_lines_per_file: int
@@ -156,6 +167,10 @@ class Settings:
             llm_max_retries=_as_int(env, "LLM_MAX_RETRIES", 3),
             llm_backoff_base_seconds=_as_float(env, "LLM_BACKOFF_BASE_SECONDS", 1.5),
             llm_timeout_seconds=_as_float(env, "LLM_TIMEOUT_SECONDS", 120),
+            strictness=_as_strictness(env.get("AGENT_STRICTNESS", "balanced")),
+            ignore_paths=_as_list(env, "AGENT_IGNORE_PATHS"),
+            deny_extra=_as_list(env, "AGENT_DENY_EXTRA"),
+            custom_instructions=(env.get("AGENT_CUSTOM_INSTRUCTIONS") or "").strip(),
             max_steps=_as_int(env, "AGENT_MAX_STEPS", 12),
             max_llm_calls=_as_int(env, "AGENT_MAX_LLM_CALLS", 20),
             max_diff_lines_per_file=_as_int(env, "AGENT_MAX_DIFF_LINES_PER_FILE", 300),
@@ -209,3 +224,13 @@ def _require_provider(raw: str, var_name: str) -> str:
     if name not in PROVIDER_TABLE:
         raise ConfigError(f"{var_name}={raw!r} invalid; valid: {sorted(PROVIDER_TABLE)}")
     return name
+
+
+VALID_STRICTNESS = ("relaxed", "balanced", "strict")
+
+
+def _as_strictness(raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if value not in VALID_STRICTNESS:
+        raise ConfigError(f"AGENT_STRICTNESS={raw!r} invalid; valid: {list(VALID_STRICTNESS)}")
+    return value

@@ -9,6 +9,7 @@ that feeds the validation error back, then fails loudly.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from patchter.llm_client import LLMClient
@@ -42,6 +43,12 @@ github.get_contents: analysis needs whole files, not just diffs.
 - Do not plan steps that post comments; reporting happens after execution.
 """
 
+STRICTNESS_GUIDANCE = {
+    "relaxed": "Only report issues that are clearly bugs, security holes, or data-loss risks.",
+    "balanced": "Report bugs, security holes, and significant maintainability issues; skip nitpicks.",
+    "strict": "Report everything: bugs, security, maintainability, style, and documentation gaps.",
+}
+
 PLANNER_REPAIR_PROMPT = """Your previous plan was invalid:
 {error}
 
@@ -53,6 +60,31 @@ class PlanError(Exception):
     """Raised when no valid plan could be produced (after repair attempts)."""
 
 
+@dataclass
+class ReviewRules:
+    """Per-repo review policy: strictness, path ignores, custom instructions."""
+
+    strictness: str = "balanced"
+    ignore_paths: tuple = ()
+    custom_instructions: str = ""
+
+
+def _rules_block(rules: ReviewRules) -> str:
+    """Prompt section encoding the repo's review policy (empty = no section).
+
+    Pure defaults (balanced, nothing ignored, no instructions) return nothing:
+    the section exists to communicate DEVIATIONS from the default review.
+    """
+    if rules.strictness == "balanced" and not rules.ignore_paths and not rules.custom_instructions:
+        return ""
+    parts = [f"Strictness ({rules.strictness}): {STRICTNESS_GUIDANCE.get(rules.strictness, STRICTNESS_GUIDANCE['balanced'])}"]
+    if rules.ignore_paths:
+        parts.append(f"Do not review these paths: {', '.join(rules.ignore_paths)}.")
+    if rules.custom_instructions:
+        parts.append(f"Repo instructions: {rules.custom_instructions}")
+    return "\n".join(parts)
+
+
 def build_plan(
     client: LLMClient,
     tracer: TraceLogger,
@@ -62,10 +94,11 @@ def build_plan(
     number: int,
     tool_specs: list[dict[str, Any]],
     max_repairs: int = 1,
+    rules: ReviewRules | None = None,
 ) -> Plan:
     """Plan the review, validating the LLM's output against the tool registry."""
     known_tools = {spec["name"] for spec in tool_specs}
-    messages = _planning_messages(goal, repo, number, tool_specs)
+    messages = _planning_messages(goal, repo, number, tool_specs, rules or ReviewRules())
     last_error = "unknown"
 
     for attempt in range(max_repairs + 1):
@@ -100,18 +133,24 @@ def build_plan(
 
 
 def _planning_messages(
-    goal: str, repo: str, number: int, tool_specs: list[dict[str, Any]]
+    goal: str,
+    repo: str,
+    number: int,
+    tool_specs: list[dict[str, Any]],
+    rules: ReviewRules,
 ) -> list[dict[str, str]]:
     tools_block = "\n".join(
         f"- {spec['name']}: {spec['description']}\n  inputs: "
         f"{json.dumps(spec.get('inputs', {}), ensure_ascii=False)}"
         for spec in tool_specs
     )
+    rules_block = _rules_block(rules)
     user = (
         f"Goal: {goal}\n"
         f"Pull request: {repo}#{number}\n\n"
         f"Available tools:\n{tools_block}\n\n"
-        "Return the JSON plan only."
+        + (f"Review policy:\n{rules_block}\n\n" if rules_block else "")
+        + "Return the JSON plan only."
     )
     return [
         {"role": "system", "content": PLANNER_SYSTEM_PROMPT},

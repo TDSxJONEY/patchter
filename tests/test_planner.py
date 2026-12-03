@@ -110,3 +110,44 @@ def test_prompt_lists_only_registry_tools():
     assert "code_exec" in prompt
     assert "telepathy" not in prompt
     assert "o/r#7" in prompt  # PR context is passed to the planner
+
+
+def test_review_rules_reach_the_prompt():
+    from patchter.planner import STRICTNESS_GUIDANCE, ReviewRules
+
+    rules = ReviewRules(
+        strictness="strict",
+        ignore_paths=("docs/**",),
+        custom_instructions="flag TODO comments",
+    )
+    client = StubClient([VALID_PLAN_JSON])
+    tracer = TraceLogger(path=None, echo=False)
+    build_plan(
+        client,
+        tracer,
+        goal="g",
+        repo="o/r",
+        number=7,
+        tool_specs=TOOL_SPECS,
+        rules=rules,
+    )
+    user_prompt = client.calls[0]["messages"][1]["content"]
+    assert "Review policy:" in user_prompt
+    assert STRICTNESS_GUIDANCE["strict"] in user_prompt
+    assert "docs/**" in user_prompt
+    assert "flag TODO comments" in user_prompt
+
+
+def test_no_rules_means_no_policy_section():
+    client = StubClient([VALID_PLAN_JSON])
+    tracer = TraceLogger(path=None, echo=False)
+    build_plan(
+        client,
+        tracer,
+        goal="g",
+        repo="o/r",
+        number=7,
+        tool_specs=TOOL_SPECS,
+        rules=None,
+    )
+    assert "Review policy:" not in client.calls[0]["messages"][1]["content"]

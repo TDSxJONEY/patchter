@@ -76,3 +76,36 @@ def test_dotenv_file_seeds_but_real_env_wins(tmp_path):
     # ...and pre-set environment variables are never overridden by the file.
     s2 = Settings.from_env(environ={"LLM_PROVIDER": "openrouter"}, dotenv_path=dotenv)
     assert s2.llm_provider == "openrouter"
+
+
+def test_review_rules_defaults(tmp_path):
+    s = Settings.from_env(environ={"LLM_PROVIDER": "mock"}, dotenv_path=tmp_path / "none.env")
+    assert s.strictness == "balanced"
+    assert s.ignore_paths == ()
+    assert s.deny_extra == ()
+    assert s.custom_instructions == ""
+
+
+def test_review_rules_from_env(tmp_path):
+    s = Settings.from_env(
+        environ={
+            "LLM_PROVIDER": "mock",
+            "AGENT_STRICTNESS": "strict",
+            "AGENT_IGNORE_PATHS": "docs/**, *.md",
+            "AGENT_DENY_EXTRA": "poetry.lock",
+            "AGENT_CUSTOM_INSTRUCTIONS": "  flag TODO comments  ",
+        },
+        dotenv_path=tmp_path / "none.env",
+    )
+    assert s.strictness == "strict"
+    assert s.ignore_paths == ("docs/**", "*.md")
+    assert s.deny_extra == ("poetry.lock",)
+    assert s.custom_instructions == "flag TODO comments"
+
+
+def test_invalid_strictness_rejected(tmp_path):
+    with pytest.raises(ConfigError, match="AGENT_STRICTNESS"):
+        Settings.from_env(
+            environ={"LLM_PROVIDER": "mock", "AGENT_STRICTNESS": "ferocious"},
+            dotenv_path=tmp_path / "none.env",
+        )

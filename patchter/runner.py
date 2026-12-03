@@ -18,7 +18,7 @@ from patchter.config import ConfigError, Settings
 from patchter.executor import Budgets, execute_plan
 from patchter.faults import FaultInjector, build_client
 from patchter.llm_client import LLMClient, LLMError
-from patchter.planner import PlanError, build_plan
+from patchter.planner import PlanError, ReviewRules, build_plan
 from patchter.reporter import render_markdown, synthesize_review, write_outputs
 from patchter.schemas import Finding, Plan, RunReport, RunStatus
 from patchter.tools import build_registry
@@ -196,6 +196,11 @@ def _plan(
         repo=repo,
         number=number,
         tool_specs=[tool.spec() for tool in registry.values()],
+        rules=ReviewRules(
+            strictness=settings.strictness,
+            ignore_paths=settings.ignore_paths,
+            custom_instructions=settings.custom_instructions,
+        ),
     )
 
 
