@@ -98,7 +98,9 @@ def run_respond(
                     "mode": mode,
                     "question": question,
                     "status": status,
+                    "summary": detail,  # the reply text — the callback persists it
                     "detail": detail,
+                    "provider": f"{client.providers[0].name}:{client.providers[0].model}",
                     "error": getattr(outcome, "error", "") or None,
                     "usage": {
                         "calls": outcome.llm_calls,
