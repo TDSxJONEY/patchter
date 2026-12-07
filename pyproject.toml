@@ -27,8 +27,9 @@ tools = [
 [project.urls]
 Repository = "https://github.com/TDSxJONEY/patchter"
 
-[tool.setuptools]
-packages = ["patchter"]
+[tool.setuptools.packages.find]
+include = ["patchter*"]
+
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
